@@ -3,12 +3,27 @@
 @section('title', 'Hàng chờ kiểm duyệt · LiveGuard')
 
 @section('content')
+    @php
+        $statusLabels = [
+            'published' => 'Đã duyệt',
+            'pending_review' => 'Chờ duyệt',
+            'hidden' => 'Đã ẩn',
+        ];
+    @endphp
+
     <section class="page-heading">
-        <h1>Hàng chờ kiểm duyệt</h1>
-        <p class="muted">Lọc bình luận theo phòng, thời gian và trạng thái; lịch sử thao tác nằm dưới mỗi bình luận.</p>
+        <div>
+            <p class="eyebrow">LIVEGUARD STUDIO</p>
+            <h1>Kiểm duyệt bình luận</h1>
+            <p class="muted">Quản lý nội dung livestream và xem lại lịch sử xử lý.</p>
+        </div>
     </section>
 
-    <form method="GET" action="{{ route('moderation.index') }}" class="filter-form">
+    <form method="GET" action="{{ route('moderation.index') }}" class="filter-form moderation-filters">
+        <div class="filter-heading">
+            <strong>Bộ lọc</strong>
+            <span class="muted">Thu hẹp hàng chờ theo phòng và thời gian</span>
+        </div>
         <label>
             Phòng
             <select name="stream_id">
@@ -22,7 +37,7 @@
             Trạng thái
             <select name="status">
                 <option value="">Tất cả trạng thái</option>
-                @foreach (['pending_review' => 'Chờ duyệt', 'published' => 'Đã đăng', 'hidden' => 'Đã ẩn'] as $value => $label)
+                @foreach (['pending_review' => 'Chờ duyệt', 'published' => 'Đã duyệt', 'hidden' => 'Đã ẩn'] as $value => $label)
                     <option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>
                 @endforeach
             </select>
@@ -33,32 +48,42 @@
         <a class="button-link secondary" href="{{ route('moderation.index') }}">Xóa lọc</a>
     </form>
 
-    <section class="moderation-panel" aria-live="polite">
+    <section class="moderation-panel moderation-queue" aria-live="polite" aria-label="Danh sách bình luận">
         @forelse ($comments as $comment)
             <article class="moderation-item">
-                <div>
-                    <strong>{{ $comment->user?->name ?? $comment->external_author_name ?? 'Khách' }}</strong>
-                    <span class="muted"> · {{ $comment->stream->title }} · {{ $comment->created_at->format('Y-m-d H:i') }}</span>
-                    <p>{{ $comment->body }}</p>
-                    <span class="muted">{{ $comment->status }} · Nguồn: {{ $comment->moderation_source }}
+                <div class="moderation-content">
+                    <div class="moderation-item-top">
+                        <span class="moderation-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($comment->user?->name ?? $comment->external_author_name ?? 'K', 0, 1)) }}</span>
+                        <div class="moderation-author">
+                            <strong>{{ $comment->user?->name ?? $comment->external_author_name ?? 'Khách' }}</strong>
+                            <span class="muted">{{ $comment->stream->title }} · {{ $comment->created_at->format('d/m/Y H:i') }}</span>
+                        </div>
+                        <span class="status-chip" data-status="{{ $comment->status }}">
+                            {{ $statusLabels[$comment->status] ?? $comment->status }}
+                        </span>
+                    </div>
+                    <p class="moderation-comment-body">{{ $comment->body }}</p>
+                    <div class="moderation-metadata">
+                        <span>Nguồn: {{ $comment->moderation_source }}</span>
                         @if ($comment->spam_score !== null)
-                            · Điểm spam: {{ number_format($comment->spam_score, 3) }}
+                            <span>Điểm spam: {{ number_format($comment->spam_score, 3) }}</span>
                         @endif
-                    </span>
+                    </div>
                     @if ($comment->moderationLogs->isNotEmpty())
-                        <details>
-                            <summary>Lịch sử kiểm duyệt ({{ $comment->moderationLogs->count() }})</summary>
+                        <details class="moderation-history">
+                            <summary>Lịch sử kiểm duyệt <span>({{ $comment->moderationLogs->count() }})</span></summary>
                             <ul>
                                 @foreach ($comment->moderationLogs as $log)
                                     <li>
-                                        {{ $log->created_at->format('Y-m-d H:i') }} —
-                                        {{ $log->actor?->name ?? 'Tài khoản đã xóa' }}:
-                                        {{ $log->action }} ({{ $log->old_status ?? '—' }} → {{ $log->new_status ?? '—' }})
+                                        <strong>{{ $log->created_at->format('d/m/Y H:i') }} · {{ $log->actor?->name ?? 'Tài khoản đã xóa' }}</strong>
+                                        <span>{{ $log->action }} ({{ $statusLabels[$log->old_status] ?? $log->old_status ?? '—' }} → {{ $statusLabels[$log->new_status] ?? $log->new_status ?? '—' }})</span>
                                         @if ($log->old_reason)
-                                            · Lý do trước: {{ $log->old_reason }}
+                                            <span>Lý do trước: {{ $log->old_reason }}</span>
                                         @endif
                                         @if ($log->new_reason)
-                                            · Lý do: {{ $log->new_reason }}
+                                            <span>Lý do: {{ $log->new_reason }}</span>
+                                        @else
+                                            <span class="muted">Không có lý do AI trong lịch sử kiểm duyệt.</span>
                                         @endif
                                     </li>
                                 @endforeach

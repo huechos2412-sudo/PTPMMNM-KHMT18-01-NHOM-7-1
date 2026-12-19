@@ -300,6 +300,33 @@ body[data-theme="light"] .sun-icon { display: block; }
 .moderation-actions { gap: 7px; }
 .moderation-actions form { margin: 0; }
 .moderation-actions input { max-width: 220px; }
+.moderation-filters { align-items: end; gap: 12px; padding: 18px; }
+.filter-heading { align-self: center; display: grid; flex: 1 0 100%; gap: 4px; }
+.filter-heading strong { font-size: 13px; }
+.filter-heading .muted { font-size: 11px; }
+.moderation-queue { margin-top: 0; padding: 0 20px; }
+.moderation-queue .moderation-item { align-items: flex-start; gap: 22px; padding: 20px 0; }
+.moderation-content { flex: 1; min-width: 0; }
+.moderation-item-top { align-items: center; display: flex; gap: 11px; min-width: 0; }
+.moderation-avatar { align-items: center; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 50%; color: var(--accent); display: inline-flex; flex: 0 0 auto; font-size: 12px; font-weight: 750; height: 38px; justify-content: center; width: 38px; }
+.moderation-author { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.moderation-author strong { font-size: 12px; }
+.moderation-author .muted { font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moderation-item-top .status-chip { font-size: 10px; padding: 5px 9px; }
+.moderation-comment-body { background: var(--surface-raised); border-radius: 9px; line-height: 1.65 !important; margin: 13px 0 10px !important; padding: 12px 14px; }
+.moderation-metadata { color: var(--text-faint); display: flex; flex-wrap: wrap; font-size: 10px; gap: 8px 16px; }
+.moderation-history { border-top: 1px solid var(--line-soft); margin-top: 14px; padding-top: 10px; }
+.moderation-history summary { color: var(--text-muted); cursor: pointer; font-weight: 650; }
+.moderation-history summary:hover { color: var(--text); }
+.moderation-history summary span { color: var(--text-faint); font-weight: 500; }
+.moderation-history ul { display: grid; gap: 10px; list-style: none; margin: 12px 0 0; padding: 0; }
+.moderation-history li { border-left: 2px solid var(--line); display: grid; gap: 4px; line-height: 1.55; padding-left: 11px; }
+.moderation-history li strong { color: var(--text); font-size: 10px; }
+.moderation-history li > span { color: var(--text-muted); font-size: 10px; overflow-wrap: anywhere; }
+.moderation-queue .moderation-actions { align-items: stretch; flex: 0 0 260px; flex-direction: column; }
+.moderation-queue .moderation-actions form { display: flex; gap: 7px; }
+.moderation-queue .moderation-actions input { flex: 1; font-size: 10px; min-width: 0; }
+.moderation-queue .moderation-actions button { flex: 0 0 auto; }
 .filter-form { align-items: end; display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; padding: 16px; }
 .filter-form label { color: var(--text-muted); display: grid; font-size: 11px; gap: 5px; }
 .filter-form input, .filter-form select { min-height: 38px; padding: 8px 10px; }
@@ -369,6 +396,8 @@ details li { line-height: 1.6; }
     .stream-layout { grid-template-columns: 1fr; }
     .chat-panel { height: 620px; min-height: 440px; position: relative; top: auto; }
     .watch-tabs { margin-top: 3px; }
+    .moderation-queue .moderation-item { flex-direction: column; }
+    .moderation-queue .moderation-actions { flex: 1 1 auto; width: 100%; }
 }
 @media (max-width: 500px) {
     .brand > span:last-child { display: none; }
@@ -384,6 +413,12 @@ details li { line-height: 1.6; }
     .moderation-item { align-items: flex-start; flex-direction: column; }
     .moderation-actions { flex-wrap: wrap; }
     .filter-form { align-items: stretch; }
+    .moderation-queue { padding: 0 14px; }
+    .moderation-queue .moderation-actions { flex: 1 1 auto; width: 100%; }
+    .moderation-queue .moderation-actions form { width: 100%; }
+    .moderation-filters > label { width: 100%; }
+    .moderation-filters > label select, .moderation-filters > label input { width: 100%; }
+    .filter-heading { flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }

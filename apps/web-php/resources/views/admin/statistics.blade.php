@@ -10,7 +10,7 @@
 
     <section class="stats-grid" aria-label="Tổng quan bình luận">
         <article class="stat-card"><strong>{{ $totalComments }}</strong><span>Tổng bình luận</span></article>
-        <article class="stat-card"><strong>{{ $statusCounts['published'] ?? 0 }}</strong><span>Đã đăng</span></article>
+        <article class="stat-card"><strong>{{ $statusCounts['published'] ?? 0 }}</strong><span>Đã duyệt</span></article>
         <article class="stat-card"><strong>{{ $statusCounts['pending_review'] ?? 0 }}</strong><span>Chờ kiểm duyệt</span></article>
         <article class="stat-card"><strong>{{ $statusCounts['hidden'] ?? 0 }}</strong><span>Đã ẩn</span></article>
     </section>
@@ -28,7 +28,7 @@
         <h2>Theo phòng livestream</h2>
         <div class="table-scroll">
             <table>
-                <thead><tr><th>Phòng</th><th>Tổng</th><th>Chờ duyệt</th><th>Đã đăng</th><th>Đã ẩn</th></tr></thead>
+                <thead><tr><th>Phòng</th><th>Tổng</th><th>Chờ duyệt</th><th>Đã duyệt</th><th>Đã ẩn</th></tr></thead>
                 <tbody>
                     @forelse ($streams as $stream)
                         <tr>
