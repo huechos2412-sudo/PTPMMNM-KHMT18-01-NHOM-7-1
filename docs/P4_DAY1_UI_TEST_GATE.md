@@ -116,10 +116,17 @@ Fixture ở [`../datasets/p4_moderation_fixtures.json`](../datasets/p4_moderatio
 
 ## 5.1. Đo FN/FP và trạng thái triển khai ngưỡng
 
+Fixture là ví dụ tổng hợp do nhóm tự soạn; không lấy văn bản từ dataset bên
+thứ ba nên không có license bên ngoài áp dụng. Metadata nguồn và giới hạn được
+lưu ngay trong `datasets/p4_moderation_fixtures.json`. Bộ dữ liệu chỉ có 10
+mẫu, nhãn thủ công và không đại diện lưu lượng thật.
+
 Đã chạy `apps/ai-service/main.py` trên `datasets/p4_moderation_fixtures.json`
-(schema_version 1), tính `pending_review` là dự đoán spam. Chỉ tính các mẫu có
-`expected_label` là `normal` hoặc `spam`; hai mẫu `review` được loại khỏi
-confusion matrix vì chưa có nhãn nhị phân xác nhận.
+(schema_version 1) trước khi tích hợp Qwen/Ollama, tính `pending_review` là dự
+đoán spam. Đây là kết quả lịch sử của scoring phiên bản cũ, không phải kết quả
+đánh giá mô hình Qwen hiện tại. Chỉ tính các mẫu có `expected_label` là
+`normal` hoặc `spam`; hai mẫu `review` được loại khỏi confusion matrix vì chưa
+có nhãn nhị phân xác nhận.
 
 | Ngưỡng | Mẫu được tính | FN | FP | Kết quả |
 |---:|---:|---:|---:|---|
@@ -128,12 +135,19 @@ confusion matrix vì chưa có nhãn nhị phân xác nhận.
 | `0.21` đến `0.75` | 8 | 2 | 0 | Cùng kết quả với ngưỡng `0.60`; đổi ngưỡng trong khoảng này không cải thiện phân loại. |
 | `0.76` | 8 | 3 | 0 | `spam-multiple-links` cũng bị bỏ lọt. |
 
-**Quyết định:** giữ ngưỡng hiện hành `0.60` theo phòng; đây là ngưỡng tạm
-được kiểm tra trên fixture, chưa phải hiệu chuẩn/chốt production. Không hạ
-ngưỡng: các FN seeding/lừa đảo có score `0.05`, trong khi hạ ngưỡng đến `0.20`
-đã làm link hợp lệ thành FP mà vẫn không bắt được hai FN. Cần tập comment thực
-tế đã được moderator gán nhãn (kèm version dataset) trước khi chốt hiệu chuẩn;
-fixture hiện tại không đại diện cho FN/FP production.
+**Giới hạn/diễn giải:** các FN/FP trên chỉ mô tả 8 mẫu nhị phân của scoring
+cũ ở những ngưỡng đã liệt kê; không đủ để suy ra precision/recall production,
+không có khoảng tin cậy, và không đo drift hay khác biệt giữa phòng/ngôn ngữ.
+Hai mẫu `review` không được tính. Chưa có FN/FP được đo lại cho Qwen hiện tại,
+nên không dùng bảng này để khẳng định chất lượng model hoặc chốt ngưỡng
+production.
+
+**Quyết định:** giữ ngưỡng hiện hành `0.60` theo phòng như cấu hình tạm. Không
+hạ ngưỡng chỉ dựa trên bộ fixture nhỏ này. Muốn hiệu chỉnh đáng tin cậy cần
+tập comment thực tế đã được moderator gán nhãn, quy tắc nhãn rõ ràng, tách
+train/calibration và holdout, lưu version model/dataset/threshold, rồi tính
+confusion matrix (FN/FP) trên holdout. Không đưa dữ liệu nhạy cảm vào fixture
+công khai.
 
 **Hàng chờ:** là comment được lưu trong DB (`comments.status` là
 `pending_review`/`hidden`), không phải tác vụ moderation trong async worker.
@@ -167,5 +181,5 @@ chưa xác nhận.
 - Đối chiếu Neon trong tài liệu này áp dụng cho branch `dev/test`, database `Streaming_db`, schema `public`; không khẳng định trạng thái production và không chạy migration/seed.
 - Laravel migrations và `docs/CONTRACT.md` là contract code hiện tại; trạng thái “đã duyệt” được hiểu là status backend `published` cho tới khi P1 xác nhận khác.
 - Không tạo migration để đổi enum hoặc rename bảng trong nhiệm vụ P4 Ngày 1.
-- Fixture tiếng Việt là dữ liệu kiểm thử do nhóm soạn, chưa phải dataset được đánh giá giấy phép/nguồn ngoài; nếu thêm UCI SMS hoặc corpus khác, P4 cần ghi nguồn, phiên bản và license trước khi phát hành.
+- Fixture tiếng Việt là dữ liệu tổng hợp do nhóm soạn, không dùng dataset ngoài; metadata này cũng được khai báo trong JSON. Nếu thêm corpus bên ngoài, cần ghi nguồn, phiên bản và license trước khi phát hành.
 - Wireframe là spec/mockup tài liệu, không khẳng định màn moderation hiện đã hỗ trợ `rejected` hoặc mọi yêu cầu accessibility đã được UAT.

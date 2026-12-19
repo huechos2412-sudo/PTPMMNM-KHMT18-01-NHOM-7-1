@@ -131,18 +131,35 @@ tag; GitHub Release/PR cần xác nhận bên ngoài.
 
 VIỆC ƯU TIÊN ĐỂ CHỐT NGÀY 1-2
 
-1. P1 + P2: Chốt payload/response: P2 trả score/nhãn; P1 áp threshold và ánh xạ
-   sang published hoặc pending_review; không tự động hidden. Cập nhật contract
-   và test theo quyết định đó.
-
-2. P1: Thống nhất branch Neon trong docs/P4_DAY1_UI_TEST_GATE.md; thêm biện
+1. P1: Thống nhất branch Neon trong docs/P4_DAY1_UI_TEST_GATE.md; thêm biện
    pháp ngăn seed user/password mẫu lên production.
 
-3. P2 + P4: Thêm test cho FastAPI input biên và PHP-FastAPI integration; ghi rõ
-   fixture tự tạo hay nguồn/license và giới hạn của FN/FP.
-
-4. P3: Bổ sung test về raw API-key không rò rỉ và retry đồng thời; lưu bằng
+2. P3: Bổ sung test về raw API-key không rò rỉ và retry đồng thời; lưu bằng
    chứng E2E không chứa secret.
 
-5. P4: Xử lý HLS playback, mobile logout trùng, drawer accessibility; xác nhận
+3. P4: Xử lý HLS playback, mobile logout trùng, drawer accessibility; xác nhận
    slider có bắt buộc. Chốt README/Release sau khi hoàn tất.
+
+
+CẬP NHẬT SAU PHIÊN RÀ SOÁT
+
+Các nhận xét phía trên là snapshot trước khi bổ sung test và cập nhật contract
+moderation. Những mục P2/P4 liên quan được cập nhật như sau:
+
+- FastAPI hiện gọi mô hình Qwen qua Ollama local và trả `spam_score`, `label`
+  (`normal`/`review`/`spam`) cùng `reason`; không trả quyết định DB `status`.
+  Laravel tiếp tục áp `spam_threshold` của phòng.
+- FastAPI có 9 unit tests, gồm input biên (text rỗng/chỉ whitespace, ID không
+  dương, threshold ngoài khoảng), ngưỡng score/label và trường hợp Ollama lỗi.
+  PHPUnit đầy đủ: 31 passed, 1 skipped; test HTTP fake cho response score/label
+  chạy mặc định.
+- Đã chạy bài test opt-in qua Laravel HTTP client → FastAPI → Ollama local
+  (`qwen2.5:3b`): 2 tests passed, 7 assertions. Bài live cần bật
+  `RUN_AI_SERVICE_INTEGRATION_TESTS=1`; bình thường được skip để CI không phụ
+  thuộc service local.
+- Fixture gồm 10 ví dụ tổng hợp do nhóm tự soạn; không dùng corpus bên ngoài
+  nên không có license bên thứ ba. Chỉ 8 mẫu `normal`/`spam` được tính trong
+  bảng FN/FP cũ; 2 mẫu `review` bị loại. Các số liệu đó thuộc scoring trước
+  Qwen, không phải kết quả đánh giá model hiện tại và không đại diện production.
+  Chưa có FN/FP hiện tại cho Qwen; cần tập dữ liệu thực tế có nhãn, holdout và
+  version model/dataset để hiệu chuẩn ngưỡng đáng tin cậy.

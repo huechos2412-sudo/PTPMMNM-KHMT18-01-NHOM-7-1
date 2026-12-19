@@ -1,6 +1,12 @@
 {
   "schema_version": 1,
   "description": "Vietnamese UI/API test fixtures. expected_label is a human evaluation label, not a guaranteed model output.",
+  "provenance": {
+    "origin": "Synthetic examples authored by the project team for moderation UI and API tests.",
+    "external_source": null,
+    "license": "No third-party dataset text or license is used; this is not a public benchmark.",
+    "limitations": "Small hand-labelled fixture; labels are policy judgments and do not represent production traffic."
+  },
   "contract_statuses": ["published", "pending_review", "hidden"],
   "cases": [
     {
