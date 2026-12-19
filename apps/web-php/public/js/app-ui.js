@@ -27,6 +27,16 @@
         mobileNav.hidden = isExpanded;
     });
 
+    document.querySelectorAll('[data-threshold-control]').forEach((form) => {
+        const slider = form.querySelector('[name="spam_threshold"]');
+        const value = document.querySelector('[data-threshold-value]');
+        if (!slider || !value) return;
+
+        slider.addEventListener('input', () => {
+            value.textContent = Number(slider.value).toFixed(2);
+        });
+    });
+
     const healthBadge = document.getElementById('ai-health-status');
     const healthLabel = document.getElementById('ai-health-label');
     if (!healthBadge || !healthLabel) return;

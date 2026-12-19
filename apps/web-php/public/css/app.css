@@ -212,6 +212,16 @@ body[data-theme="light"] .sun-icon { display: block; }
 .watch-actions { align-items: center; display: flex; flex: 0 0 auto; gap: 8px; }
 .button-quiet, .button-link.secondary { background: var(--surface-raised); color: var(--text); }
 .button-quiet:hover, .button-link.secondary:hover { background: var(--surface-soft); color: var(--text); }
+.threshold-panel { background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); margin: 0 0 18px; padding: 16px 18px; }
+.threshold-heading { align-items: center; display: flex; gap: 12px; justify-content: space-between; }
+.threshold-heading h2 { font-size: 14px; margin: 0 0 4px; }
+.threshold-heading p { font-size: 11px; margin: 0; }
+.threshold-value { background: var(--accent-soft); border-radius: 8px; color: var(--accent); font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 750; padding: 7px 10px; }
+.threshold-control { display: grid; gap: 8px; margin-top: 15px; }
+.threshold-slider { accent-color: var(--accent); background: transparent; border: 0; cursor: pointer; height: 20px; padding: 0; }
+.threshold-scale { color: var(--text-faint); display: flex; font-size: 10px; justify-content: space-between; }
+.threshold-hint { color: var(--text-muted); font-size: 10px; margin: 0; }
+.threshold-control button { justify-self: start; margin-top: 3px; }
 .watch-tabs { align-items: center; border-bottom: 1px solid var(--line); display: flex; gap: 8px; margin: 8px 0 16px; overflow-x: auto; }
 .watch-tab { background: transparent; border-radius: 8px 8px 0 0; color: var(--text-muted); min-height: 42px; padding: 10px 13px; position: relative; white-space: nowrap; }
 .watch-tab:hover { background: var(--surface-raised); color: var(--text); }

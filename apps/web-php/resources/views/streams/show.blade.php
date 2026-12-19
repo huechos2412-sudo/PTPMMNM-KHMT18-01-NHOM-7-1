@@ -58,6 +58,36 @@
                 @endauth
             </section>
 
+            @auth
+                @can('update', $stream)
+                    <section class="threshold-panel" aria-labelledby="spam-threshold-heading">
+                        <div class="threshold-heading">
+                            <div>
+                                <h2 id="spam-threshold-heading">Ngưỡng lọc spam</h2>
+                                <p class="muted">Áp dụng cho bình luận mới trong phòng này.</p>
+                            </div>
+                            <output class="threshold-value" for="spam_threshold" data-threshold-value>{{ number_format((float) old('spam_threshold', $stream->spam_threshold), 2) }}</output>
+                        </div>
+                        <form class="threshold-control" method="POST" action="{{ route('streams.update', $stream) }}" data-threshold-control>
+                            @csrf
+                            @method('PUT')
+                            <input type="hidden" name="title" value="{{ $stream->title }}">
+                            <input type="hidden" name="description" value="{{ $stream->description }}">
+                            <input type="hidden" name="stream_source_url" value="{{ $stream->stream_source_url }}">
+                            <input type="hidden" name="is_live" value="{{ $stream->is_live ? 1 : 0 }}">
+                            <label class="sr-only" for="spam_threshold">Ngưỡng spam từ 0 đến 1</label>
+                            <input class="threshold-slider" id="spam_threshold" name="spam_threshold" type="range" min="0" max="1" step="0.01" value="{{ number_format((float) old('spam_threshold', $stream->spam_threshold), 2, '.', '') }}">
+                            <div class="threshold-scale" aria-hidden="true">
+                                <span>Chặt chẽ hơn · 0.00</span>
+                                <span>Ít chặt chẽ · 1.00</span>
+                            </div>
+                            <p class="threshold-hint">Ngưỡng thấp hơn sẽ đưa nhiều bình luận vào hàng chờ hơn.</p>
+                            <button type="submit">Lưu ngưỡng</button>
+                        </form>
+                    </section>
+                @endcan
+            @endauth
+
             <nav class="watch-tabs" role="tablist" aria-label="Nội dung phòng livestream" data-watch-tabs>
                 <button class="watch-tab" type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">Tổng quan</button>
                 @if ($isModerator)
