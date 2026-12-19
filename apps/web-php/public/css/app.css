@@ -327,6 +327,7 @@ body[data-theme="light"] .sun-icon { display: block; }
 .moderation-queue .moderation-actions { align-items: stretch; flex: 0 0 260px; flex-direction: column; }
 .moderation-queue .moderation-actions form { display: flex; gap: 7px; }
 .moderation-queue .moderation-actions input { flex: 1; font-size: 10px; min-width: 0; }
+.moderation-queue .moderation-actions input:focus { border-color: var(--accent); }
 .moderation-queue .moderation-actions button { flex: 0 0 auto; }
 .filter-form { align-items: end; display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; padding: 16px; }
 .filter-form label { color: var(--text-muted); display: grid; font-size: 11px; gap: 5px; }
