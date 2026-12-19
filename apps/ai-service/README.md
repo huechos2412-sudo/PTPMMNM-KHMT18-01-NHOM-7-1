@@ -55,7 +55,7 @@ The Laravel application sends:
 `author_id` may be `null` for external comments. `recent_hashes` contains
 hashes only, not raw comment text.
 
-Return HTTP 200 with:
+The current service implementation returns this legacy HTTP 200 response:
 
 ```json
 {
@@ -65,11 +65,14 @@ Return HTTP 200 with:
 }
 ```
 
-`status` must be `published` or `pending_review`, `spam_score` must be between
-0 and 1, and `reason` is nullable. The Laravel client timeout is configured
-with `AI_SERVICE_TIMEOUT` (seconds; default 3). On timeout, transport failure,
-or invalid response, Laravel fails closed and records
-`pending_review`/`fallback_pending`.
+It currently includes `status` (`published` or `pending_review`), `spam_score`
+between 0 and 1, and nullable `reason`. The shared target contract in
+[`../../docs/CONTRACT.md`](../../docs/CONTRACT.md) has the AI return
+`spam_score`, `label` (`normal`, `spam`, `review`), and `reason`; Laravel applies
+the stream threshold and ignores the legacy AI `status` during transition.
+The Laravel client timeout is configured with `AI_SERVICE_TIMEOUT` (seconds;
+default 3). On timeout, transport failure, or invalid response, Laravel fails
+closed and records `pending_review`/`fallback_pending`.
 
 See [`../../docs/CONTRACT.md`](../../docs/CONTRACT.md) for shared table,
 status, and external API contracts.

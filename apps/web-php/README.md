@@ -31,15 +31,32 @@ credentials and keep `.env` out of source control.
    `AI_SERVICE_URL=http://127.0.0.1:8001` for the local FastAPI service. The
    template selects `MODERATION_DRIVER=mock`, so the core can be demonstrated
    without FastAPI; set it to `http` to use the real service.
-4. Install dependencies, generate the app key, run the schema and sample data:
+4. Install dependencies and generate the app key:
 
    ```powershell
    composer install --no-interaction
    php artisan key:generate
-   php artisan migrate --seed
    ```
 
-5. Start the development server:
+5. Confirm the configured database is a disposable local/dev/test database, then check and run migrations:
+
+   ```powershell
+   php artisan config:clear
+   php artisan migrate:status
+   php artisan migrate
+   ```
+
+   For Neon, use a **dev/test branch**, never `production` for development or test data.
+
+6. Only after verifying the target database is local/dev/test, create sample data:
+
+   ```powershell
+   php artisan db:seed
+   ```
+
+   The seeder creates demo accounts with a fixed development password. It blocks `APP_ENV=production` unless the explicit `ALLOW_DEMO_SEEDING=true` override is set; never enable that override on production. This guard does not replace checking the database target.
+
+7. Start the development server:
 
    ```powershell
    php artisan serve
