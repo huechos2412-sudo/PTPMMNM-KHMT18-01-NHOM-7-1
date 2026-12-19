@@ -50,12 +50,12 @@ Monorepo chính:
 | RBAC | `viewer`, `streamer`, `moderator`, `admin`. Đăng ký mới luôn tạo `viewer`; admin có toàn quyền; streamer quản lý phòng của mình; moderator xử lý hàng chờ. |
 | Trạng thái bình luận | `published` (hiển thị “Đã duyệt”), `pending_review`, `hidden`. Chưa dùng `rejected`. |
 | Bảng API client | `api_clients` — chỉ lưu hash của API key, không lưu key thô. |
-| Quyết định moderation | Contract đích: AI trả `spam_score`, `label` (`normal`, `spam`, `review`) và `reason`; Laravel so điểm với `streams.spam_threshold` để quyết định `published` hoặc `pending_review`. AI không được tự chuyển bình luận thành `hidden`. |
+| Quyết định moderation | AI trả `spam_score`, `label` (`normal`, `spam`, `review`) và `reason`; Laravel so điểm với `streams.spam_threshold` để quyết định `published` hoặc `pending_review`. AI không được tự chuyển bình luận thành `hidden`. |
 | Fallback | Khi AI timeout, lỗi kết nối, HTTP lỗi hoặc trả dữ liệu không hợp lệ, Laravel giữ bình luận ở `pending_review` với `moderation_source=fallback_pending`. |
 | Idempotency | Web và API ngoài dùng `Idempotency-Key`. Retry cùng key/cùng nội dung trả lại bình luận cũ; cùng key nhưng nội dung khác nhận HTTP 409. |
 | Bảo vệ nội dung | Blade escape nội dung bằng cú pháp `{{ }}`; feed công khai chỉ trả `published`. |
 
-**Lưu ý chuyển tiếp P2:** `apps/ai-service/main.py` hiện vẫn trả `status` legacy cùng `spam_score` và `reason`, chưa trả `label`. Laravel chấp nhận status legacy hợp lệ để tương thích nhưng bỏ qua nó khi quyết định trạng thái. Cần đồng bộ FastAPI theo response contract mới trước khi xem tích hợp P2 là hoàn tất.
+FastAPI dùng rule nhanh cho tín hiệu spam rõ ràng (ví dụ nhiều liên kết); các trường hợp còn lại gọi mô hình Ollama với timeout mặc định 2 giây. Khi mô hình quá chậm hoặc lỗi, Laravel giữ bình luận ở hàng chờ thay vì chờ kéo dài hay công khai nội dung. Với `AI_SERVICE_TIMEOUT=3`, đặt `OLLAMA_TIMEOUT_SECONDS` thấp hơn để chừa thời gian cho Laravel xử lý fallback.
 
 ## Yêu cầu môi trường
 

@@ -117,6 +117,7 @@
         @endif
         @yield('content')
     </main>
+    @stack('overlays')
     <script src="{{ asset('js/app-ui.js') }}" defer></script>
     @stack('scripts')
 </body>

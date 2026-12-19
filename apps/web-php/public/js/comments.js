@@ -362,14 +362,17 @@
     const backdrop = document.getElementById('history-backdrop');
     const drawerContent = document.getElementById('history-content');
     const drawerMeta = document.getElementById('history-comment-meta');
+    const backgroundRoots = [...document.querySelectorAll('.topbar, .mobile-nav, .site-main')];
 
     function closeDrawer() {
         if (!drawer) return;
         drawer.classList.remove('is-open');
         drawer.setAttribute('aria-hidden', 'true');
+        drawer.inert = true;
         backdrop.hidden = true;
+        backgroundRoots.forEach((root) => { root.inert = false; });
         document.body.classList.remove('drawer-open');
-        lastFocusedElement?.focus();
+        if (lastFocusedElement?.isConnected) lastFocusedElement.focus();
     }
 
     async function openHistory(button) {
@@ -388,8 +391,10 @@
         }
         drawerMeta.textContent = `Bình luận #${button.closest('[data-comment-id]')?.dataset.commentId || ''}`;
         backdrop.hidden = false;
+        drawer.inert = false;
         drawer.classList.add('is-open');
         drawer.setAttribute('aria-hidden', 'false');
+        backgroundRoots.forEach((root) => { root.inert = true; });
         document.body.classList.add('drawer-open');
         document.getElementById('history-close')?.focus();
 
@@ -429,11 +434,9 @@
                 const transition = document.createElement('p');
                 transition.textContent = `${statusLabels[log.old_status] || log.old_status || '—'} → ${statusLabels[log.new_status] || log.new_status || '—'}`;
                 item.append(title, transition);
-                if (log.new_reason || log.old_reason) {
-                    const reason = document.createElement('p');
-                    reason.textContent = log.new_reason || log.old_reason;
-                    item.append(reason);
-                }
+                const reason = document.createElement('p');
+                reason.textContent = log.display_reason || log.new_reason || log.old_reason || 'Không có lý do được ghi trong nhật ký này.';
+                item.append(reason);
                 const time = document.createElement('time');
                 time.textContent = log.created_at ? new Date(log.created_at).toLocaleString('vi-VN') : '';
                 item.append(time);
@@ -459,10 +462,17 @@
         if (event.key !== 'Tab' || !drawer?.classList.contains('is-open')) return;
         const focusable = [...drawer.querySelectorAll('button, a[href], input, textarea, select, [tabindex]:not([tabindex="-1"])')]
             .filter((element) => !element.disabled && element.offsetParent !== null);
-        if (focusable.length === 0) return;
+        if (focusable.length === 0) {
+            event.preventDefault();
+            drawer.focus();
+            return;
+        }
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
+        if (!drawer.contains(document.activeElement)) {
+            event.preventDefault();
+            first.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
             event.preventDefault();
             last.focus();
         } else if (!event.shiftKey && document.activeElement === last) {

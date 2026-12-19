@@ -1,8 +1,8 @@
 # P1 Day 2: Laravel–FastAPI–Neon E2E smoke run
 
-This procedure uses a **dev/test Neon branch only**. Never run it against
-production. Before starting, verify the local Laravel `.env` points to the
-intended dev/test branch, `DB_CONNECTION=pgsql`, `DB_SSLMODE=require`, and
+This procedure uses the Neon **`dev-test-e2e` branch only**. Never run it against
+production. Before starting, verify the local Laravel `.env` points to that
+dev/test branch, `DB_CONNECTION=pgsql`, `DB_SSLMODE=require`, and
 `MODERATION_DRIVER=http`. Do not paste `DB_URL`, API keys, or passwords into
 source control, chat, or logs. Do not run seeders as part of this procedure.
 
@@ -43,7 +43,8 @@ php artisan tinker --execute='App\Models\ApiClient::create(["name" => getenv("EX
 ```
 
 Set `EXTERNAL_TEST_STREAM_ID` to an existing stream ID in the dev/test database.
-Use a unique idempotency key for each new test comment:
+If there is no stream, stop and confirm before creating or seeding data. Use a
+unique idempotency key for each new test comment:
 
 ```powershell
 $env:EXTERNAL_TEST_STREAM_ID = 'REPLACE_WITH_DEV_TEST_STREAM_ID'
@@ -55,7 +56,7 @@ $headers = @{
 $body = @{
     stream_id = [int]$env:EXTERNAL_TEST_STREAM_ID
     author_name = 'P1 E2E'
-    body = 'Hello, this is a clean integration test comment.'
+    body = 'Please review these links https://first.example/test https://second.example/test'
 } | ConvertTo-Json
 $response = Invoke-RestMethod -Method Post `
     -Uri http://127.0.0.1:8000/api/v1/external/comments `
@@ -63,10 +64,14 @@ $response = Invoke-RestMethod -Method Post `
 $response.comment.status
 ```
 
-The response should be `published` when the service returns a low score. Send
-the exact same request again with the same `$key`; it should return
-`duplicate: true`. Reuse the key with a different body and expect HTTP 409.
-These retries must not add another comment or moderation log.
+The FastAPI multiple-link rule returns a high score without waiting for Ollama;
+Laravel should save this comment as `pending_review`, with
+`moderation_source=ai` and a single `ai_moderate` log. FastAPI returns only
+`spam_score`, `label`, and `reason`; Laravel applies the room threshold and
+never lets the AI set `hidden`. Send the exact same request again with the same
+`$key`; it should return `duplicate: true`. Reuse the key with a different body
+and expect HTTP 409. These retries must not add another comment or moderation
+log.
 
 ## 3. Verify database persistence without printing secrets
 
@@ -78,20 +83,39 @@ $env:EXTERNAL_TEST_IDEMPOTENCY_KEY = $key
 php artisan tinker --execute='$comment = App\Models\Comment::where("idempotency_key", getenv("EXTERNAL_TEST_IDEMPOTENCY_KEY"))->firstOrFail(); echo json_encode(["id" => $comment->id, "status" => $comment->status, "spam_score" => $comment->spam_score, "moderation_source" => $comment->moderation_source, "log_count" => $comment->moderationLogs()->count()]);'
 ```
 
-Expected: one comment, `moderation_source=ai`, and exactly one
-`ai_moderate` log. For a threshold test, submit a comment containing two
-different URLs using a fresh idempotency key; the current local classifier
-scores multiple links above the default threshold, so Laravel should persist
-`pending_review`, never `hidden`.
+Expected: one comment, a numeric `spam_score`, `moderation_source=ai`, and
+exactly one `ai_moderate` log. Leave this uniquely keyed test comment in the
+dev/test database as E2E evidence. Disable the temporary API client after the
+run; never print or persist its raw key.
 
 ## 4. Verify AI outage fallback
 
-Stop FastAPI temporarily (or start it with `SIMULATE_ERROR_MODE=timeout` and
-`SIMULATE_TIMEOUT_SECONDS=4`). Submit a new comment with a fresh
-`Idempotency-Key`. Laravel should complete after its configured short timeout
-and persist `pending_review`, `moderation_source=fallback_pending`, and exactly
-one `fallback_pending` moderation log. Restore FastAPI and verify `/health`
-returns `status: ok`.
+For a reproducible timeout, start a second FastAPI process on port `8002`:
+
+```powershell
+$env:SIMULATE_ERROR_MODE = 'timeout'
+$env:SIMULATE_TIMEOUT_SECONDS = '4'
+uvicorn main:app --host 127.0.0.1 --port 8002
+```
+
+In a second Laravel terminal (from `apps/web-php`), temporarily set the AI URL
+and start another server:
+
+```powershell
+$env:AI_SERVICE_URL = 'http://127.0.0.1:8002'
+$env:AI_SERVICE_TIMEOUT = '3'
+php artisan serve --host 127.0.0.1 --port 8011
+```
+
+Submit a new comment to port `8011` with a fresh `Idempotency-Key`. Laravel's outbound AI request must
+stop waiting at its configured timeout even if the simulation is still
+running; the endpoint must then persist `pending_review`,
+`moderation_source=fallback_pending`, and exactly one `fallback_pending`
+moderation log. `AI_SERVICE_TIMEOUT` bounds only the outbound AI request; the
+complete Laravel response also includes Neon writes and can take longer,
+especially after a free-tier compute wake-up. Record the total duration
+separately rather than treating the AI timeout as an end-to-end SLO. Stop the
+simulation and clear the temporary environment variables after the test.
 
 ## 5. Automated regression suite
 
@@ -102,11 +126,8 @@ database and fakes the HTTP transport, so it does not write to Neon:
 php artisan test
 ```
 
-The focused tests cover threshold-based publication/review, compatibility with
-the legacy AI `status` field, AI failure fallback, persisted audit logs,
-idempotent retries, and refusal to seed demo accounts in production.
-
-The local FastAPI implementation currently returns the legacy `status` field
-and does not yet return `label`. Laravel supports that response during
-transition. P2 should update FastAPI to return `spam_score`, `label`
-(`normal|spam|review`), and `reason`, without deciding comment status.
+The focused tests cover threshold-based publication/review, the score/label/
+reason response contract, bounded inference timeout, AI failure fallback,
+persisted audit logs, idempotent retries (including unique-key collision
+recovery), API-key non-disclosure, and refusal to seed demo accounts in
+production.

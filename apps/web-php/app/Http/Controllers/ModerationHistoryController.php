@@ -23,6 +23,7 @@ class ModerationHistoryController extends Controller
                 'new_status' => $log->new_status,
                 'old_reason' => $log->old_reason,
                 'new_reason' => $log->new_reason,
+                'display_reason' => $log->new_reason ?: ($log->old_reason ?: 'Không có lý do được ghi trong nhật ký này.'),
                 'actor' => $log->actor?->name ?? 'Tài khoản đã xóa',
                 'created_at' => $log->created_at?->toIso8601String(),
             ]);

@@ -1,4 +1,6 @@
 import json
+import socket
+import time
 import urllib.error
 from io import BytesIO
 from unittest import TestCase
@@ -11,6 +13,7 @@ from main import (
     LocalModelResult,
     ModerateRequest,
     analyze_with_local_model,
+    moderate,
     score_comment,
 )
 
@@ -31,7 +34,32 @@ class LocalModerationTests(TestCase):
         self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/chat")
         self.assertEqual(request_body["model"], "qwen2.5:3b")
         self.assertFalse(request_body["stream"])
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 2.0)
         self.assertEqual(result.spam_score, 0.12)
+
+    def test_inference_timeout_is_bounded_and_returns_gateway_timeout(self):
+        with patch("main.urllib.request.urlopen", side_effect=socket.timeout):
+            with self.assertRaises(HTTPException) as raised:
+                analyze_with_local_model("A harmless comment")
+
+        self.assertEqual(raised.exception.status_code, 504)
+
+    def test_high_confidence_rules_skip_model_and_finish_within_one_second(self):
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            text="Claim your prize https://first.example https://second.example",
+        )
+        started_at = time.perf_counter()
+
+        with patch("main.analyze_with_local_model", side_effect=AssertionError("Model should be skipped.")):
+            result = moderate(payload, x_simulate_error=None)
+
+        elapsed = time.perf_counter() - started_at
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(result.spam_score, 0.75)
+        self.assertEqual(result.label, "spam")
+        self.assertEqual(result.reason, "Multiple links detected.")
 
     def test_multiple_link_rule_can_raise_model_score(self):
         payload = ModerateRequest(

@@ -34,19 +34,22 @@ class FastApiIntegrationTest extends TestCase
     {
         if (getenv('RUN_AI_SERVICE_INTEGRATION_TESTS') !== '1') {
             $this->markTestSkipped(
-                'Set RUN_AI_SERVICE_INTEGRATION_TESTS=1 with Ollama and FastAPI running to run this live integration test.'
+                'Set RUN_AI_SERVICE_INTEGRATION_TESTS=1 with FastAPI running to run this live integration test.'
             );
         }
 
         config([
             'services.moderation.url' => env('AI_SERVICE_URL', 'http://127.0.0.1:8001'),
-            'services.moderation.timeout' => max(60, (int) config('services.moderation.timeout', 60)),
+            'services.moderation.timeout' => (int) env('AI_SERVICE_TIMEOUT', 3),
         ]);
 
+        $startedAt = microtime(true);
         $decision = app(HttpModerationClient::class)->moderate($this->payload());
+        $elapsed = microtime(true) - $startedAt;
 
         $this->assertSame('spam', $decision->label);
         $this->assertGreaterThanOrEqual(0.6, $decision->spamScore);
+        $this->assertLessThan(3.0, $elapsed, 'The live FastAPI rule path should complete within Laravel’s timeout.');
     }
 
     /**

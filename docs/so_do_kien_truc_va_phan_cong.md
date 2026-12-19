@@ -24,7 +24,7 @@ flowchart LR
     Core -->|"Gửi nội dung cần kiểm duyệt"| Moderation
     External -->|"POST /api/v1/external/comments<br/>X-API-Key + Idempotency-Key"| Moderation
     Moderation -->|"comment + threshold<br/>timeout ngắn"| AI
-    AI -->|"status + spam_score + reason"| Moderation
+    AI -->|"spam_score + label + reason"| Moderation
     Core <-->|"users, streams, comments"| DB
     Moderation <-->|"comments, moderation_logs,<br/>api_clients"| DB
     Delivery -. "kiểm thử và nghiệm thu" .-> Core
@@ -37,7 +37,7 @@ flowchart LR
     classDef thang fill:#f3e8ff,stroke:#9333ea,color:#581c87,stroke-width:2px
 ```
 
-Laravel là điểm tiếp nhận cho giao diện và API ngoài, đồng thời lưu trạng thái bình luận vào PostgreSQL. Khi dịch vụ AI không sẵn sàng hoặc phản hồi không hợp lệ, bình luận phải được giữ ở `pending_review`; không đưa nội dung chưa có quyết định vào feed công khai.
+Laravel là điểm tiếp nhận cho giao diện và API ngoài, đồng thời lưu trạng thái bình luận vào PostgreSQL. FastAPI chỉ trả điểm/nhãn/lý do; Laravel áp ngưỡng của từng phòng để chọn `published` hoặc `pending_review`. Khi dịch vụ AI không sẵn sàng hoặc phản hồi không hợp lệ, bình luận phải được giữ ở `pending_review`; không đưa nội dung chưa có quyết định vào feed công khai.
 
 ## 2. Sơ đồ luồng công việc và bàn giao
 

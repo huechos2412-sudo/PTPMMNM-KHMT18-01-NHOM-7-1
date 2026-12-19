@@ -406,7 +406,35 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertJsonPath('comment.status', 'published')
             ->assertJsonPath('logs.0.action', 'approve')
-            ->assertJsonPath('logs.0.new_reason', 'Reviewed by a moderator');
+            ->assertJsonPath('logs.0.new_reason', 'Reviewed by a moderator')
+            ->assertJsonPath('logs.0.display_reason', 'Reviewed by a moderator');
+    }
+
+    public function test_moderation_history_has_an_explicit_fallback_when_a_log_has_no_reason(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $moderator = User::factory()->create(['role' => 'moderator']);
+        $stream = $this->stream($streamer);
+        $comment = Comment::create([
+            'stream_id' => $stream->id,
+            'body' => 'History without a reason',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'history-without-reason',
+        ]);
+        ModerationLog::create([
+            'comment_id' => $comment->id,
+            'actor_id' => $moderator->id,
+            'action' => 'fallback_pending',
+            'old_status' => 'pending_review',
+            'new_status' => 'pending_review',
+            'created_at' => now(),
+        ]);
+
+        $this->actingAs($moderator)
+            ->getJson(route('moderation.comments.history', $comment))
+            ->assertOk()
+            ->assertJsonPath('logs.0.display_reason', 'Không có lý do được ghi trong nhật ký này.');
     }
 
     public function test_moderation_watch_controls_are_only_rendered_for_moderators_and_admins(): void
@@ -434,7 +462,9 @@ class CorePlatformTest extends TestCase
             ->get(route('streams.show', $stream))
             ->assertOk()
             ->assertSee('Hàng chờ kiểm duyệt')
-            ->assertSee(route('moderation.comments.history', $comment));
+            ->assertSee(route('moderation.comments.history', $comment))
+            ->assertSee('aria-labelledby="history-title"', false)
+            ->assertSee('aria-hidden="true" inert tabindex="-1"', false);
     }
 
     public function test_stream_search_matches_public_comments_but_never_pending_comments(): void
@@ -710,6 +740,21 @@ class CorePlatformTest extends TestCase
         $this->assertDatabaseCount('comments', 0);
     }
 
+    public function test_external_api_key_is_not_exposed_in_auth_failure_or_logs(): void
+    {
+        $rawApiKey = 'raw-api-key-must-never-be-logged';
+        Log::spy();
+
+        $this->withHeader('X-API-Key', $rawApiKey)
+            ->postJson(route('api.v1.external.comments.store'), [])
+            ->assertUnauthorized()
+            ->assertDontSee($rawApiKey);
+
+        foreach (['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'] as $level) {
+            Log::shouldNotHaveReceived($level);
+        }
+    }
+
     public function test_external_api_fails_closed_on_ai_timeout_and_retry_does_not_duplicate(): void
     {
         ApiClient::create([
@@ -882,6 +927,32 @@ class CorePlatformTest extends TestCase
             ->assertForbidden();
 
         $this->assertDatabaseHas('streams', ['id' => $stream->id, 'title' => $stream->title]);
+    }
+
+    public function test_stream_owner_can_adjust_threshold_from_watch_page_slider(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($streamer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('id="spam_threshold"', false)
+            ->assertSee('type="range"', false);
+
+        $this->put(route('streams.update', $stream), [
+            'title' => $stream->title,
+            'description' => $stream->description,
+            'stream_source_url' => $stream->stream_source_url,
+            'is_live' => $stream->is_live,
+            'spam_threshold' => 0.72,
+        ])->assertRedirect(route('streams.show', $stream));
+
+        $this->assertDatabaseHas('streams', [
+            'id' => $stream->id,
+            'owner_id' => $streamer->id,
+            'spam_threshold' => '0.72',
+        ]);
     }
 
     private function stream(User $owner): Stream

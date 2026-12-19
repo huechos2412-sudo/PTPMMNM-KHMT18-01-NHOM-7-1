@@ -260,12 +260,16 @@
         </section>
     </div>
 
+@endsection
+
+@push('overlays')
     @if ($isModerator)
-        <div class="slide-over-backdrop" id="history-backdrop" hidden></div>
-        <aside class="slide-over" id="history-drawer" role="dialog" aria-modal="true" aria-label="Nhật ký kiểm duyệt" aria-hidden="true">
+        <div class="slide-over-backdrop" id="history-backdrop" aria-hidden="true" hidden></div>
+        <aside class="slide-over" id="history-drawer" role="dialog" aria-modal="true"
+            aria-labelledby="history-title" aria-hidden="true" inert tabindex="-1">
             <header class="drawer-head">
                 <div>
-                    <h2>Chi tiết kiểm duyệt</h2>
+                    <h2 id="history-title">Chi tiết kiểm duyệt</h2>
                     <p id="history-comment-meta">Lịch sử trạng thái và thao tác</p>
                 </div>
                 <button class="icon-button" id="history-close" type="button" aria-label="Đóng nhật ký">×</button>
@@ -273,7 +277,7 @@
             <div class="drawer-content" id="history-content" aria-live="polite"></div>
         </aside>
     @endif
-@endsection
+@endpush
 
 @push('scripts')
     <script src="{{ asset('js/comments.js') }}" defer></script>

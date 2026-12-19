@@ -5,12 +5,12 @@
 Tài liệu này chuẩn bị phần UI/kiểm thử của P4, không tích hợp hoặc gọi FastAPI thật. Đối chiếu được thực hiện với:
 
 - Laravel migrations, routes, policies, views và `docs/CONTRACT.md` trong repo.
-- Cấu hình Neon dev/test cho `Streaming_db`, schema `public` (chỉ đối chiếu catalog; không đọc dữ liệu người dùng hay thay đổi DB). Không dùng tài liệu này làm xác nhận trạng thái production.
+- Schema đối chiếu trên Neon nhánh `dev-test-e2e`, database `Streaming_db`, schema `public`. Không dùng tài liệu này làm xác nhận trạng thái production. Smoke E2E sau này chỉ tạo dữ liệu thử có định danh riêng trên nhánh dev/test; không seed.
 - Fixture mẫu tại [`../datasets/p4_moderation_fixtures.json`](../datasets/p4_moderation_fixtures.json).
 
 ### Migration và bảng đang có trên Neon
 
-Catalog nhánh dev/test ghi nhận bảy Laravel migrations: `create_users_table`, `create_cache_table`, `create_jobs_table`, `create_streams_table`, `create_comments_table`, `create_moderation_logs_table`, `create_api_clients_table` (đều batch 1).
+Catalog nhánh `dev-test-e2e` ghi nhận bảy Laravel migrations: `create_users_table`, `create_cache_table`, `create_jobs_table`, `create_streams_table`, `create_comments_table`, `create_moderation_logs_table`, `create_api_clients_table` (đều batch 1).
 
 Các bảng lõi `users`, `streams`, `comments`, `moderation_logs`, `api_clients` cùng bảng `migrations`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` hiện có trong `public`. Không thấy bảng `external_api_clients`.
 
@@ -19,11 +19,11 @@ Các bảng lõi `users`, `streams`, `comments`, `moderation_logs`, `api_clients
 | Hạng mục | Laravel / Neon hiện có | Tên hoặc yêu cầu đầu vào | Đánh giá P4 |
 |---|---|---|---|
 | Vai trò | `users.role`: `viewer`, `streamer`, `moderator`, `admin`; default `viewer`; có check constraint. | Bốn role như yêu cầu. | **READY** — dùng đúng tên hiện hành. |
-| Phòng | `streams.owner_id`, `title`, `description`, `stream_source_url`, `is_live`, `spam_threshold NUMERIC(3,2)` default `0.60`, giới hạn 0–1. | `owner_id`, URL video, trạng thái live và ngưỡng theo phòng. | **READY** — có trường số ngưỡng trong form tạo/sửa phòng; chưa có slider dạng range. |
-| Bình luận | `comments.stream_id`, nullable `user_id`, nullable `external_author_name`, `body`, `status VARCHAR(20)`, nullable `spam_score NUMERIC(4,3)`, `moderation_source`, unique `idempotency_key`, timestamps; có index `(stream_id,status,created_at)`. | Dự kiến `approved`, `pending_review`, `hidden`, `rejected`. | **NEED_CONFIRM** — core chỉ cho phép `published`, `pending_review`, `hidden`; DB check constraint từ chối `approved` và `rejected`. |
-| Tên trạng thái UI | Feed/controller/API dùng `published`; hành động duyệt chuyển comment sang `published`. | UI mô tả “approved/đã duyệt”. | **NEED_CONFIRM** — đề xuất chỉ hiển thị nhãn “Đã duyệt” nhưng giữ giá trị lưu/API là `published`. Xác nhận với P1/P3 trước khi viết assertion dùng `approved`. |
-| Từ chối | Không có trạng thái `rejected` trong migration, DB constraint, bộ lọc hay route moderation; hiện có `approve`, `hide`, `restore`. | Có trạng thái `rejected`, thao tác từ chối. | **BLOCKED** nếu Ngày 1 yêu cầu bắt buộc từ chối: cần P1/P3 chốt có thêm status/action/migration hay không. Không giả lập như thể backend đã hỗ trợ. |
-| Client API ngoài | Bảng thật là `api_clients(id,name,key_hash,is_active,created_at)`; `key_hash` unique. | Tên dự kiến `external_api_clients`. | **NEED_CONFIRM** — API/contract hiện dùng `api_clients`. Giữ tên hiện tại trong UI/test trừ khi P1 xác nhận migration đổi tên. |
+| Phòng | `streams.owner_id`, `title`, `description`, `stream_source_url`, `is_live`, `spam_threshold NUMERIC(3,2)` default `0.60`, giới hạn 0–1. | `owner_id`, URL video, trạng thái live và ngưỡng theo phòng. | **READY** — có slider `type="range"` trên trang phòng, được policy giới hạn cho chủ phòng/admin; commit UI `d60882a`. |
+| Bình luận | `comments.stream_id`, nullable `user_id`, nullable `external_author_name`, `body`, `status VARCHAR(20)`, nullable `spam_score NUMERIC(4,3)`, `moderation_source`, unique `idempotency_key`, timestamps; có index `(stream_id,status,created_at)`. | `published`, `pending_review`, `hidden`. | **READY** — giữ nguyên ba giá trị hiện hành; không dùng `approved` hoặc `rejected`. |
+| Tên trạng thái UI | Feed/controller/API dùng `published`; giao diện hiển thị nhãn “Đã duyệt”. | “Đã duyệt” là nhãn, không phải giá trị lưu. | **READY** — test backend assertion dùng `published`. |
+| Từ chối | Không có trạng thái `rejected`; action hiện hành là `approve`, `hide`, `restore`. | Bộ trạng thái đã chốt không gồm `rejected`. | **OUT OF SCOPE** — không thêm status/action/migration `rejected`. |
+| Client API ngoài | Bảng chuẩn `api_clients(id,name,key_hash,is_active,created_at)`; `key_hash` unique. | `api_clients`. | **READY** — giữ nguyên tên bảng; không có bảng `external_api_clients`. |
 | Nhật ký | `moderation_logs(comment_id,actor_id,action,old_status,new_status,old_reason,new_reason,created_at)`; FK tới comment/user. | Xem lịch sử và lý do thao tác. | **READY** — UI có thể render lịch sử; các status cũ/mới phải dùng enum backend, không hard-code `approved`. |
 | Schema theo phòng | Các FK/index chính hiện diện trên Neon; `spam_threshold` có check 0–1. | Lọc comment theo stream và status. | **READY** — polling và moderation query cần luôn giới hạn theo `stream_id`. |
 
@@ -53,7 +53,7 @@ Request theo `docs/CONTRACT.md` và schema FastAPI hiện tại:
 }
 ```
 
-`author_id` có thể `null` với comment ngoài. Contract hiện yêu cầu response có `spam_score` 0–1, `label` (`normal`, `spam`, `review`) và `reason` nullable. Laravel tự so sánh score với `streams.spam_threshold` để lưu `published` hoặc `pending_review`; AI không quyết định status và không thể tự đặt `hidden`. Response FastAPI cũ có `status` vẫn được chấp nhận chuyển tiếp, nhưng Laravel kiểm tra rồi bỏ qua field đó.
+`author_id` có thể `null` với comment ngoài. Contract yêu cầu response có `spam_score` 0–1, `label` (`normal`, `spam`, `review`) và `reason` nullable. Laravel tự so sánh score với `streams.spam_threshold` để lưu `published` hoặc `pending_review`; AI không quyết định status và không thể tự đặt `hidden`. FastAPI không trả field `status`.
 
 ### API comment ngoài
 
@@ -155,31 +155,31 @@ công khai.
 request; cấu hình queue mặc định `database` và bảng `jobs` có sẵn nhưng luồng
 này không dispatch job.
 
-**Điều khiển ngưỡng / release:** vào Tạo phòng hoặc Cài đặt phòng để chỉnh
-ngưỡng (`apps/web-php/resources/views/streams/form.blade.php`, input
-`#spam_threshold`, loại `number` — không phải slider). Code hiện có trong
-workspace; chưa có bằng chứng deployment nên trạng thái release production
-chưa xác nhận.
+**Điều khiển ngưỡng / release:** slider nằm trên trang xem phòng trong
+`apps/web-php/resources/views/streams/show.blade.php` (`#spam_threshold`,
+`type="range"`), được thêm trong commit `d60882a`. Feature test kiểm tra chủ
+phòng nhìn thấy slider và lưu được ngưỡng mới. Đây không phải xác nhận
+deployment production.
 
 ## 6. Dependency gate cuối Ngày 1
 
 | Phụ thuộc | Trạng thái | Bằng chứng / câu hỏi cần chốt |
 |---|---|---|
-| **P1 — Core/DB** | **READY** cho role/schema nền; **NEED_CONFIRM** cho enum và tên bảng | Neon `dev/test` đã có migrations lõi và các bảng `users`, `streams`, `comments`, `moderation_logs`, `api_clients`; role check constraint đủ bốn role. P1 xác nhận giúp: có giữ `published` (UI label “Đã duyệt”) và không hỗ trợ `rejected` trong scope, hay cần migration/action mới? Có giữ `api_clients` hay đổi thành `external_api_clients`? |
-| **P2 — AI/FastAPI** | **NEED_CONFIRM** | Request/response contract và threshold đã có. Cần xác nhận `/health`, model/rule/dataset được dùng ở Ngày 2 và gửi báo cáo FN/FP cùng threshold đề xuất. Những ca biên trong fixture là dữ liệu đánh giá, không phải kết quả đã đo. |
-| **P3 — Moderation/Client** | **READY** cho các action hiện hành; **NEED_CONFIRM** nếu cần rejected | Có HTTP client/fallback, queue/filter, audit và external API trong code. Xác nhận retry/idempotency giữ nguyên hành vi; chốt action/enum nếu “từ chối” là yêu cầu bắt buộc; xác nhận API/UI dùng `api_clients`. |
-| **P4 — UI/Test** | **READY** cho wireframe và fixture bám core; **BLOCKED** cho filter/action `rejected` | Có thể dựng/test UI với ba status core ngay. Không thể test thực tế trạng thái `rejected` trước khi P1/P3 quyết định schema và route. |
+| **P1 — Core/DB** | **READY** cho schema/role/threshold | Neon `dev-test-e2e` có migrations lõi và các bảng `users`, `streams`, `comments`, `moderation_logs`, `api_clients`; role check constraint đủ bốn role. Không yêu cầu đổi enum hoặc tên bảng. |
+| **P2 — AI/FastAPI** | **PARTIAL** | Contract score/label/reason đã thống nhất; rule nhanh và timeout giới hạn inference. Cần báo cáo FN/FP trên tập đánh giá đủ lớn và xác nhận model latency trên môi trường triển khai. |
+| **P3 — Moderation/Client** | **READY** ở mức code/test | Có HTTP client/fallback, queue/filter, audit và external API; test retry, race idempotency và key không lộ. Smoke E2E Neon xác nhận retry, timeout fallback và hai request song song hội tụ về một comment/ một log. |
+| **P4 — UI/Test** | **PARTIAL** | Slider ngưỡng đã có và feature test xác nhận policy/lưu giá trị. Còn cần UAT trình duyệt cho HLS/native playback, keyboard/accessibility drawer và lý do lấy từ `moderation_logs`. |
 
-### Câu hỏi trước khi ghép nối Ngày 2
+### Còn cần nghiệm thu
 
-1. **P1:** Giá trị chính thức của status đã duyệt là `published` hay `approved`? Có cần thêm `rejected` không? Tên bảng API client chuẩn là `api_clients` hay `external_api_clients`?
-2. **P2:** Ngưỡng nào sẽ được đánh giá, dataset/version nào là nguồn chuẩn, và báo cáo FN/FP được bàn giao ở đâu? Những comment nào phải đưa về review bất kể score?
-3. **P3:** Nếu bổ sung từ chối, action/API nào thực hiện, status transition nào hợp lệ, và moderation log lưu reason ra sao? Xác nhận response/retry của external API và polling có dùng enum `published` hiện tại.
+1. **P2:** Ghi lại model/version, latency và FN/FP trên tập holdout có nhãn; không dùng bộ fixture 10 mẫu để khẳng định chất lượng production.
+2. **P1/P3:** Smoke E2E trên `dev-test-e2e` đã xác nhận comment, score/status, moderation log, retry cùng key, HTTP 409 khi đổi nội dung, fallback khi model timeout và hai request song song; không seed.
+3. **P4:** UAT trên trình duyệt mục tiêu: HLS/native playback, keyboard/focus drawer và hiển thị lý do từ `moderation_logs` (không phụ thuộc `moderation_reason: null`).
 
 ## 7. Giả định và giới hạn
 
-- Đối chiếu Neon trong tài liệu này áp dụng cho branch `dev/test`, database `Streaming_db`, schema `public`; không khẳng định trạng thái production và không chạy migration/seed.
-- Laravel migrations và `docs/CONTRACT.md` là contract code hiện tại; trạng thái “đã duyệt” được hiểu là status backend `published` cho tới khi P1 xác nhận khác.
+- Đối chiếu Neon trong tài liệu này áp dụng cho branch `dev-test-e2e`, database `Streaming_db`, schema `public`; không khẳng định trạng thái production. Smoke E2E ghi lại một số comment thử có key riêng trên dev/test; không chạy migration/seed.
+- Laravel migrations và `docs/CONTRACT.md` là contract hiện tại; status “đã duyệt” là `published`.
 - Không tạo migration để đổi enum hoặc rename bảng trong nhiệm vụ P4 Ngày 1.
 - Fixture tiếng Việt là dữ liệu tổng hợp do nhóm soạn, không dùng dataset ngoài; metadata này cũng được khai báo trong JSON. Nếu thêm corpus bên ngoài, cần ghi nguồn, phiên bản và license trước khi phát hành.
-- Wireframe là spec/mockup tài liệu, không khẳng định màn moderation hiện đã hỗ trợ `rejected` hoặc mọi yêu cầu accessibility đã được UAT.
+- Wireframe là spec/mockup tài liệu; `rejected` nằm ngoài bộ status đã chốt, và yêu cầu accessibility vẫn cần UAT.

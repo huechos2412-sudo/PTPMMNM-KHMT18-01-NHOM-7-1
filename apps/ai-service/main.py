@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import re
 import socket
@@ -14,14 +15,16 @@ from pydantic import BaseModel, Field, field_validator
 
 
 app = FastAPI(title="Local AI Spam Moderation Service", version="1.0")
+logger = logging.getLogger("moderation")
 
 URL_PATTERN = re.compile(r"https?://[^\s]+|www\.[^\s]+", re.IGNORECASE)
 WORD_PATTERN = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
-OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "45"))
+OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "2"))
 REVIEW_LABEL_MIN_SCORE = 0.30
 SPAM_LABEL_MIN_SCORE = 0.60
+RULE_FAST_PATH_MIN_SCORE = 0.75
 
 SPAM_WEIGHTS = {
     "free money": 0.50,
@@ -122,15 +125,37 @@ def analyze_with_local_model(text: str) -> LocalModelResult:
         method="POST",
     )
 
+    started_at = time.perf_counter()
     try:
         with urllib.request.urlopen(request, timeout=OLLAMA_TIMEOUT_SECONDS) as response:
             response_body = json.load(response)
     except (TimeoutError, socket.timeout) as error:
+        logger.warning(
+            "ollama_inference_timeout model=%s elapsed_ms=%.0f",
+            OLLAMA_MODEL,
+            (time.perf_counter() - started_at) * 1000,
+        )
         raise HTTPException(status_code=504, detail="Local AI model timed out.") from error
     except urllib.error.URLError as error:
+        logger.warning(
+            "ollama_inference_unavailable model=%s elapsed_ms=%.0f",
+            OLLAMA_MODEL,
+            (time.perf_counter() - started_at) * 1000,
+        )
         raise HTTPException(status_code=503, detail="Local AI model is unavailable.") from error
     except (json.JSONDecodeError, OSError) as error:
+        logger.warning(
+            "ollama_invalid_response model=%s elapsed_ms=%.0f",
+            OLLAMA_MODEL,
+            (time.perf_counter() - started_at) * 1000,
+        )
         raise HTTPException(status_code=503, detail="Local AI model returned an invalid response.") from error
+
+    logger.info(
+        "ollama_inference_completed model=%s elapsed_ms=%.0f",
+        OLLAMA_MODEL,
+        (time.perf_counter() - started_at) * 1000,
+    )
 
     try:
         content = response_body["message"]["content"]
@@ -203,6 +228,10 @@ def score_comment(payload: ModerateRequest, model_result: LocalModelResult) -> M
     if model_result.reason and model_result.spam_score >= 0.2:
         reasons.append(model_result.reason)
 
+    return response_for_score(score, reasons)
+
+
+def response_for_score(score: float, reasons: list[str]) -> ModerateResponse:
     score = round(min(max(score, 0.0), 1.0), 3)
     if score >= SPAM_LABEL_MIN_SCORE:
         label = "spam"
@@ -274,5 +303,17 @@ def moderate(
             },
         )
 
+    rules_started_at = time.perf_counter()
+    rules_score, reasons = rule_score(payload)
+    if rules_score >= RULE_FAST_PATH_MIN_SCORE:
+        logger.info(
+            "moderation_rules_fast_path elapsed_ms=%.0f score=%.3f",
+            (time.perf_counter() - rules_started_at) * 1000,
+            rules_score,
+        )
+        return response_for_score(rules_score, reasons)
+
     model_result = analyze_with_local_model(payload.text)
-    return score_comment(payload, model_result)
+    if model_result.reason and model_result.spam_score >= 0.2:
+        reasons.append(model_result.reason)
+    return response_for_score(max(rules_score, model_result.spam_score), reasons)
