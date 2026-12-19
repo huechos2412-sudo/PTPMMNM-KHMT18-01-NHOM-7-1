@@ -305,7 +305,8 @@ body[data-theme="light"] .sun-icon { display: block; }
 .filter-heading strong { font-size: 13px; }
 .filter-heading .muted { font-size: 11px; }
 .moderation-queue { margin-top: 0; padding: 0 20px; }
-.moderation-queue .moderation-item { align-items: flex-start; gap: 22px; padding: 20px 0; }
+.moderation-queue .moderation-item { align-items: flex-start; border-radius: 9px; gap: 22px; padding: 20px 10px; transition: background .16s ease; }
+.moderation-queue .moderation-item:hover { background: var(--surface-raised); }
 .moderation-content { flex: 1; min-width: 0; }
 .moderation-item-top { align-items: center; display: flex; gap: 11px; min-width: 0; }
 .moderation-avatar { align-items: center; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 50%; color: var(--accent); display: inline-flex; flex: 0 0 auto; font-size: 12px; font-weight: 750; height: 38px; justify-content: center; width: 38px; }
