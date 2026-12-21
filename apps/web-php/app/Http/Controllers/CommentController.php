@@ -67,12 +67,16 @@ class CommentController extends Controller
         $comment = $comment->fresh('user:id,name,role');
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
+        $autoBlocked = $wasRecentlyCreated && $stream->isBlockedFor($request->user());
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
-            'message' => $commentIsVisible ? null : 'Bình luận đã được tiếp nhận.',
+            'message' => $autoBlocked
+                ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
+                : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'),
+            'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
             'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
         ], $wasRecentlyCreated ? 201 : 200);

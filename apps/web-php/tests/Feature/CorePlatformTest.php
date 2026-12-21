@@ -396,22 +396,49 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
-    public function test_repeated_ai_spam_comments_automatically_block_the_viewer_from_the_channel(): void
+    public function test_high_confidence_targeted_abuse_blocks_immediately_but_spam_alone_does_not(): void
     {
-        $this->fakeModerationService();
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => function ($request) {
+                $isTargetedAbuse = str_starts_with($request['text'], 'Nói chuyện kiểu đó');
+                $isSpam = str_contains(mb_strtolower($request['text']), 'free money');
+                $spamScore = $isSpam ? 0.92 : 0.05;
+
+                return Http::response([
+                    'spam_score' => $spamScore,
+                    'targeted_abuse_score' => $isTargetedAbuse ? 0.80 : 0.0,
+                    'label' => $spamScore >= 0.6 ? 'spam' : 'normal',
+                    'reason' => $isTargetedAbuse
+                        ? 'Công kích cá nhân nhắm vào streamer.'
+                        : ($isSpam ? 'Spam detected.' : null),
+                ], 200);
+            },
+        ]);
 
         $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
         $stream = $this->stream($streamer);
+        $viewer->subscriptions()->attach($streamer->id);
 
-        for ($index = 1; $index <= 3; $index++) {
-            $this->actingAs($viewer)
-                ->withHeader('Idempotency-Key', 'automatic-block-'.$index)
-                ->postJson(route('streams.comments.store', $stream), [
-                    'body' => 'free money click here',
-                ])
-                ->assertCreated();
-        }
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'spam-does-not-auto-block')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'free money click here'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null);
+
+        $this->assertDatabaseMissing('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+        ]);
+
+        $this->withHeader('Idempotency-Key', 'targeted-abuse-auto-block')
+            ->postJson(route('streams.comments.store', $stream), [
+                'body' => 'Nói chuyện kiểu đó đúng là hết cứu',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true)
+            ->assertJsonPath('message', 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.');
 
         $this->assertDatabaseHas('channel_blocks', [
             'streamer_id' => $streamer->id,
@@ -420,6 +447,13 @@ class CorePlatformTest extends TestCase
         $this->assertDatabaseMissing('channel_subscriptions', [
             'streamer_id' => $streamer->id,
             'subscriber_id' => $viewer->id,
+        ]);
+        $targetedComment = Comment::where('idempotency_key', 'targeted-abuse-auto-block')->firstOrFail();
+        $this->assertSame('pending_review', $targetedComment->status);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $targetedComment->id,
+            'action' => 'auto_block',
+            'new_reason' => 'AI phát hiện công kích cá nhân nhắm vào streamer (độ tin cậy 0.80); tự động chặn khỏi kênh.',
         ]);
 
         $this->actingAs($viewer)
@@ -1322,7 +1356,7 @@ class CorePlatformTest extends TestCase
             ], 200),
         ]);
 
-        $viewer = User::factory()->create(['role' => 'viewer']);
+        $viewer = User::factory()->create(['role' => 'viewer', 'name' => 'Channel owner']);
         $stream = $this->stream($viewer);
 
         $this->actingAs($viewer)
@@ -1333,6 +1367,7 @@ class CorePlatformTest extends TestCase
 
         Http::assertSent(fn ($request): bool => $request->url() === 'http://127.0.0.1:8001/v1/moderate'
             && $request['text'] === 'A safe comment'
+            && $request['streamer_name'] === 'Channel owner'
             && $request['threshold'] === (float) $stream->spam_threshold);
 
         $this->assertDatabaseHas('comments', [
@@ -2178,6 +2213,7 @@ class CorePlatformTest extends TestCase
 
                 return Http::response([
                     'spam_score' => $spamScore,
+                    'targeted_abuse_score' => 0.0,
                     'label' => $isSpam ? 'spam' : 'normal',
                     'reason' => $isSpam ? 'Mock moderation detected a spam pattern.' : null,
                 ], 200);

@@ -25,7 +25,11 @@ class LocalModerationTests(TestCase):
     def test_local_model_request_uses_configured_ollama_model(self):
         response = BytesIO(json.dumps({
             "message": {
-                "content": json.dumps({"spam_score": 0.12, "reason": None}),
+                "content": json.dumps({
+                    "spam_score": 0.12,
+                    "targeted_abuse_score": 0.23,
+                    "reason": None,
+                }),
             },
         }).encode("utf-8"))
 
@@ -38,8 +42,31 @@ class LocalModerationTests(TestCase):
         self.assertEqual(request_body["model"], "qwen2.5:3b")
         self.assertFalse(request_body["stream"])
         self.assertEqual(request_body["keep_alive"], -1)
+        self.assertIn("targeted_abuse_score", request_body["format"]["properties"])
+        self.assertEqual(request_body["options"]["num_predict"], 64)
+        self.assertEqual(request_body["options"]["num_ctx"], 2048)
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 30.0)
         self.assertEqual(result.spam_score, 0.12)
+        self.assertEqual(result.targeted_abuse_score, 0.23)
+
+    def test_local_model_receives_streamer_identity_as_structured_context(self):
+        response = BytesIO(json.dumps({
+            "message": {
+                "content": json.dumps({"spam_score": 0.05, "reason": None}),
+            },
+        }).encode("utf-8"))
+
+        with patch("main.urllib.request.urlopen", return_value=response) as urlopen:
+            analyze_with_local_model("Nói chuyện kiểu đó đúng là hết cứu", "Streamer A")
+
+        request_body = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(
+            json.loads(request_body["messages"][1]["content"]),
+            {
+                "streamer_name": "Streamer A",
+                "comment": "Nói chuyện kiểu đó đúng là hết cứu",
+            },
+        )
 
     def test_startup_warmup_marks_model_ready_after_success(self):
         original_model_ready = main.model_ready
@@ -106,10 +133,19 @@ class LocalModerationTests(TestCase):
         for text in examples:
             with self.subTest(text=text):
                 payload = ModerateRequest(comment_id=1, stream_id=1, text=text)
-                with patch("main.analyze_with_local_model", side_effect=AssertionError("Abuse rules must use the fast path.")):
+                with patch(
+                    "main.analyze_with_local_model",
+                    return_value=LocalModelResult(
+                        spam_score=1.0,
+                        targeted_abuse_score=0.95,
+                        reason="Công kích người đang livestream.",
+                    ),
+                ) as analyze:
                     result = moderate(payload, x_simulate_error=None)
 
+                analyze.assert_called_once_with(text, None)
                 self.assertEqual(result.spam_score, 1.0)
+                self.assertEqual(result.targeted_abuse_score, 0.95)
                 self.assertEqual(result.label, "spam")
                 self.assertIsNotNone(result.reason)
                 self.assertNotIn("status", result.model_dump())
@@ -128,6 +164,46 @@ class LocalModerationTests(TestCase):
 
                 self.assertEqual(result.spam_score, 0.05)
                 self.assertEqual(result.label, "normal")
+
+    def test_ambiguous_live_chat_attack_uses_streamer_context(self):
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            streamer_name="Streamer A",
+            text="Nói chuyện kiểu đó đúng là hết cứu",
+        )
+
+        with patch(
+            "main.analyze_with_local_model",
+            return_value=LocalModelResult(
+                spam_score=0.05,
+                targeted_abuse_score=0.95,
+                reason="Công kích người đang livestream.",
+            ),
+        ) as analyze:
+            result = moderate(payload, x_simulate_error=None)
+
+        analyze.assert_called_once_with(payload.text, payload.streamer_name)
+        self.assertEqual(result.spam_score, 0.6)
+        self.assertEqual(result.targeted_abuse_score, 0.95)
+        self.assertEqual(result.label, "spam")
+
+    def test_constructive_comment_remains_normal_with_streamer_context(self):
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            streamer_name="Streamer A",
+            text="Mình nghĩ bạn đang nhầm về luật chơi.",
+        )
+
+        with patch(
+            "main.analyze_with_local_model",
+            return_value=LocalModelResult(spam_score=0.05),
+        ) as analyze:
+            result = moderate(payload, x_simulate_error=None)
+
+        analyze.assert_called_once_with(payload.text, payload.streamer_name)
+        self.assertEqual(result.label, "normal")
 
     def test_inference_timeout_is_bounded_and_returns_gateway_timeout(self):
         with patch("main.urllib.request.urlopen", side_effect=socket.timeout):
@@ -150,6 +226,7 @@ class LocalModerationTests(TestCase):
         elapsed = time.perf_counter() - started_at
         self.assertLess(elapsed, 1.0)
         self.assertEqual(result.spam_score, 0.75)
+        self.assertEqual(result.targeted_abuse_score, 0.0)
         self.assertEqual(result.label, "spam")
         self.assertEqual(result.reason, "Multiple links detected.")
 

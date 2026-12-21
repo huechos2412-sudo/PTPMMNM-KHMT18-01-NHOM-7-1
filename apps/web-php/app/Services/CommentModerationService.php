@@ -7,6 +7,7 @@ use App\DTO\ModerationDecision;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -14,7 +15,7 @@ use Throwable;
 
 class CommentModerationService
 {
-    private const AUTO_BLOCK_SPAM_COUNT = 3;
+    private const AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD = 0.80;
 
     public function moderate(
         Comment $comment,
@@ -37,6 +38,7 @@ class CommentModerationService
                 'comment_id' => $comment->id,
                 'stream_id' => $stream->id,
                 'author_id' => $authorId,
+                'streamer_name' => $stream->owner()->value('name'),
                 'text' => $comment->body,
                 'threshold' => (float) $stream->spam_threshold,
                 'moderation_profile' => $stream->moderation_profile,
@@ -65,11 +67,11 @@ class CommentModerationService
             return;
         }
 
+        $requiresReview = $decision->spamScore >= (float) $stream->spam_threshold
+            || $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD;
         $this->persistDecision(
             $comment,
-            status: $decision->spamScore >= (float) $stream->spam_threshold
-                ? 'pending_review'
-                : 'published',
+            status: $requiresReview ? 'pending_review' : 'published',
             spamScore: $decision->spamScore,
             source: 'ai',
             action: 'ai_moderate',
@@ -78,9 +80,14 @@ class CommentModerationService
 
         if (
             $authorId !== null
-            && $decision->spamScore >= (float) $stream->spam_threshold
+            && $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD
         ) {
-            $this->applyAutomaticChannelBlock($comment, $stream, $authorId);
+            $this->applyAutomaticChannelBlock(
+                $comment,
+                $stream,
+                $authorId,
+                $decision->targetedAbuseScore,
+            );
         }
     }
 
@@ -88,41 +95,31 @@ class CommentModerationService
         Comment $comment,
         Stream $stream,
         int $authorId,
+        float $targetedAbuseScore,
     ): void {
         $owner = $stream->owner()->first();
-        if (! $owner || $owner->id === $authorId || $owner->hasRole('admin')) {
+        $author = User::query()->find($authorId);
+        if (
+            ! $owner
+            || ! $author
+            || ! $author->hasRole('viewer')
+            || $owner->id === $authorId
+            || $owner->hasRole('admin')
+        ) {
             return;
         }
 
-        $spamCommentCount = Comment::query()
-            ->where('user_id', $authorId)
-            ->whereIn('stream_id', function ($query) use ($owner): void {
-                $query->select('id')
-                    ->from('streams')
-                    ->where('owner_id', $owner->id);
-            })
-            ->where('spam_score', '>=', (float) $stream->spam_threshold)
-            ->count();
-
-        if ($spamCommentCount < self::AUTO_BLOCK_SPAM_COUNT) {
-            return;
-        }
-
-        $alreadyBlocked = DB::table('channel_blocks')
-            ->where('streamer_id', $owner->id)
-            ->where('blocked_user_id', $authorId)
-            ->exists();
-        if ($alreadyBlocked) {
-            return;
-        }
-
-        DB::transaction(function () use ($owner, $authorId, $comment): void {
-            DB::table('channel_blocks')->insertOrIgnore([
+        DB::transaction(function () use ($owner, $authorId, $comment, $targetedAbuseScore): void {
+            $inserted = DB::table('channel_blocks')->insertOrIgnore([
                 'streamer_id' => $owner->id,
                 'blocked_user_id' => $authorId,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+            if ($inserted === 0) {
+                return;
+            }
+
             DB::table('channel_subscriptions')
                 ->where('streamer_id', $owner->id)
                 ->where('subscriber_id', $authorId)
@@ -136,7 +133,10 @@ class CommentModerationService
                 'old_status' => $comment->status,
                 'new_status' => $comment->status,
                 'old_reason' => null,
-                'new_reason' => 'Tự động chặn người dùng sau 3 bình luận vi phạm.',
+                'new_reason' => sprintf(
+                    'AI phát hiện công kích cá nhân nhắm vào streamer (độ tin cậy %.2f); tự động chặn khỏi kênh.',
+                    $targetedAbuseScore,
+                ),
             ]);
         });
     }
@@ -158,12 +158,20 @@ class CommentModerationService
 
     private function decisionReason(ModerationDecision $decision): ?string
     {
-        if ($decision->label === null) {
-            return $decision->reason;
+        $reasons = [];
+        if ($decision->label !== null) {
+            $reasons[] = 'AI label: '.$decision->label;
         }
 
-        return 'AI label: '.$decision->label
-            .($decision->reason === null ? '' : '. '.$decision->reason);
+        if ($decision->targetedAbuseScore >= 0.3) {
+            $reasons[] = sprintf('AI targeted abuse score: %.2f', $decision->targetedAbuseScore);
+        }
+
+        if ($decision->reason !== null) {
+            $reasons[] = $decision->reason;
+        }
+
+        return $reasons === [] ? null : implode('. ', $reasons);
     }
 
     private function persistDecision(

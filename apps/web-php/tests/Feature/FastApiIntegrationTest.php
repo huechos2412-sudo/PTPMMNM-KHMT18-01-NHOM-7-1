@@ -17,6 +17,7 @@ class FastApiIntegrationTest extends TestCase
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
                 'spam_score' => 0.92,
+                'targeted_abuse_score' => 0.0,
                 'label' => 'spam',
                 'reason' => 'Multiple promotional links.',
             ], 200),
@@ -25,9 +26,13 @@ class FastApiIntegrationTest extends TestCase
         $decision = app(HttpModerationClient::class)->moderate($this->payload());
 
         $this->assertSame(0.92, $decision->spamScore);
+        $this->assertSame(0.0, $decision->targetedAbuseScore);
         $this->assertSame('spam', $decision->label);
         $this->assertSame('Multiple promotional links.', $decision->reason);
-        Http::assertSent(fn ($request): bool => $request->url() === 'http://127.0.0.1:8001/v1/moderate');
+        Http::assertSent(fn ($request): bool => (
+            $request->url() === 'http://127.0.0.1:8001/v1/moderate'
+            && $request['streamer_name'] === 'Channel owner'
+        ));
     }
 
     public function test_live_fastapi_contract_integration_when_enabled(): void
@@ -52,8 +57,27 @@ class FastApiIntegrationTest extends TestCase
         $this->assertLessThan(3.0, $elapsed, 'The live FastAPI rule path should complete within Laravel’s timeout.');
     }
 
+    public function test_http_client_rejects_an_invalid_targeted_abuse_score(): void
+    {
+        config([
+            'services.moderation.url' => 'http://127.0.0.1:8001',
+            'services.moderation.timeout' => 60,
+        ]);
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => Http::response([
+                'spam_score' => 0.1,
+                'targeted_abuse_score' => 1.5,
+                'label' => 'normal',
+                'reason' => null,
+            ], 200),
+        ]);
+
+        $this->expectException(\UnexpectedValueException::class);
+        app(HttpModerationClient::class)->moderate($this->payload());
+    }
+
     /**
-     * @return array{comment_id: int, stream_id: int, author_id: ?int, text: string, threshold: float, recent_hashes: list<string>}
+     * @return array{comment_id: int, stream_id: int, author_id: ?int, streamer_name: string, text: string, threshold: float, recent_hashes: list<string>}
      */
     private function payload(): array
     {
@@ -61,6 +85,7 @@ class FastApiIntegrationTest extends TestCase
             'comment_id' => 1,
             'stream_id' => 1,
             'author_id' => null,
+            'streamer_name' => 'Channel owner',
             'text' => 'Claim your free reward at https://spam.example/a and https://spam.example/b',
             'threshold' => 0.6,
             'recent_hashes' => [],

@@ -53,7 +53,7 @@ Request theo `docs/CONTRACT.md` và schema FastAPI hiện tại:
 }
 ```
 
-`author_id` có thể `null` với comment ngoài. Contract yêu cầu response có `spam_score` 0–1, `label` (`normal`, `spam`, `review`) và `reason` nullable. Laravel tự so sánh score với `streams.spam_threshold` để lưu `published` hoặc `pending_review`; AI không quyết định status và không thể tự đặt `hidden`. FastAPI không trả field `status`.
+`author_id` có thể `null` với comment ngoài. Contract yêu cầu response có `spam_score`, `targeted_abuse_score` (0–1), `label` (`normal`, `spam`, `review`) và `reason` nullable. Laravel tự so sánh `spam_score` với `streams.spam_threshold` để lưu `published` hoặc `pending_review`; `targeted_abuse_score >= 0.80` tự động chặn viewer khỏi kênh khi AI xác định công kích streamer. AI không quyết định status và không thể tự đặt `hidden`. FastAPI không trả field `status`.
 
 ### API comment ngoài
 

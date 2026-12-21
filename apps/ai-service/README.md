@@ -21,8 +21,9 @@ Health check: `GET http://127.0.0.1:8001/health`.
 The moderation model is `qwen2.5:3b` by default. It runs on the local Ollama
 server at `http://127.0.0.1:11434`; prompts and comments are not sent to a cloud
 API. FastAPI applies local spam-phrase, multiple-link, recent-hash, and
-repeated-text rules first. High-confidence spam and Vietnamese profanity or
-personal-attack rules return without model inference; other comments use Ollama.
+repeated-text rules first. High-confidence spam rules can return without model
+inference; comments matching personal-abuse rules still go through Ollama so
+the model can determine whether the streamer is the target.
 The rule-assisted Vietnamese abuse checks cover direct insults, common profanity,
 separated-letter variants, and explicit family-attack patterns. This is a
 conservative safety net, not a complete toxicity classifier. FastAPI warms the model
@@ -34,7 +35,13 @@ fails, the service reports degraded health and Laravel safely holds comments
 for review. The service logs inference duration and outcome without logging
 comment text.
 
-The API returns analysis only. `label` is `normal` below score `0.30`,
+The API returns analysis only. It also returns `targeted_abuse_score`, an
+independent 0-to-1 estimate that a personal attack is directed at the current
+streamer. The API does not decide whether to block an account. Laravel applies
+automatic channel blocking only for authenticated viewers when this score is
+at least `0.80`; keyword/rule matches alone are not sufficient.
+
+`label` is `normal` below score `0.30`,
 `review` from `0.30` to below `0.60`, and `spam` at `0.60` or higher. These
 labels are independent of each room's threshold; Laravel applies that threshold
 to `spam_score` and chooses the persisted comment status. The legacy request
@@ -85,9 +92,10 @@ cd apps/ai-service
 .\.venv\Scripts\python.exe evaluate_vietnamese.py
 ```
 
-The script reports the confusion matrix at score threshold `0.60`, FN/FP rates,
-warm-up time, and warm per-comment p50/p95/mean/max latency. The ten examples are
-hand-authored smoke fixtures, not a representative or production benchmark. Model
+The script reports the toxicity confusion matrix at score threshold `0.60`,
+targeted-abuse confusion at score threshold `0.80`, FN/FP rates, warm-up time,
+and warm per-comment p50/p95/mean/max latency. The examples are hand-authored
+smoke fixtures, not a representative or production benchmark. Model
 weights are not fine-tuned by this repository; any training or offline model
 adaptation requires a separately reviewed, consented dataset and GPU workflow.
 
@@ -98,27 +106,29 @@ The Laravel application sends:
   "comment_id": 42,
   "stream_id": 12,
   "author_id": 34,
+  "streamer_name": "Current streamer",
   "text": "Comment text",
   "threshold": 0.6,
   "recent_hashes": []
 }
 ```
 
-`author_id` may be `null` for external comments. `recent_hashes` contains
-hashes only, not raw comment text.
+`author_id` may be `null` for external comments. `streamer_name` is context for
+target detection. `recent_hashes` contains hashes only, not raw comment text.
 
 The service returns an HTTP 200 analysis response:
 
 ```json
 {
   "spam_score": 0.08,
+  "targeted_abuse_score": 0.0,
   "label": "normal",
   "reason": null
 }
 ```
 
-`spam_score` is between 0 and 1, `label` is `normal`, `review`, or `spam`, and
-`reason` is nullable. FastAPI does not return a persisted comment `status`;
+`spam_score` and `targeted_abuse_score` are between 0 and 1, `label` is
+`normal`, `review`, or `spam`, and `reason` is nullable. FastAPI does not return a persisted comment `status`;
 Laravel applies the room's threshold and chooses `published` or
 `pending_review`. The Laravel client timeout is configured with
 `AI_SERVICE_TIMEOUT` (seconds; default 3). On timeout, transport failure, or

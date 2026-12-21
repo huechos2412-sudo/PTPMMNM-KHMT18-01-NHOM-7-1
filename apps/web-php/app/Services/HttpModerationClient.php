@@ -29,6 +29,7 @@ class HttpModerationClient implements ModerationClientInterface
         }
 
         $spamScore = $body['spam_score'] ?? null;
+        $targetedAbuseScore = $body['targeted_abuse_score'] ?? 0;
         $label = $body['label'] ?? null;
         $reason = $body['reason'] ?? null;
 
@@ -54,6 +55,15 @@ class HttpModerationClient implements ModerationClientInterface
             throw new \UnexpectedValueException('AI moderation service returned an invalid spam score.');
         }
 
+        if (! is_int($targetedAbuseScore) && ! is_float($targetedAbuseScore)) {
+            throw new \UnexpectedValueException('AI moderation service returned an invalid targeted abuse score.');
+        }
+
+        $targetedAbuseScore = (float) $targetedAbuseScore;
+        if ($targetedAbuseScore < 0 || $targetedAbuseScore > 1) {
+            throw new \UnexpectedValueException('AI moderation service returned an invalid targeted abuse score.');
+        }
+
         if ($reason !== null && ! is_string($reason)) {
             throw new \UnexpectedValueException('AI moderation service returned an invalid reason.');
         }
@@ -62,6 +72,7 @@ class HttpModerationClient implements ModerationClientInterface
             spamScore: $spamScore,
             label: $label,
             reason: $reason,
+            targetedAbuseScore: $targetedAbuseScore,
         );
     }
 }

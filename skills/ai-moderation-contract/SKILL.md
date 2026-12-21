@@ -12,8 +12,8 @@ Dùng khi sửa FastAPI, Laravel moderation, idempotency, polling hoặc fixture
 
 ## Quy tắc bắt buộc
 
-- FastAPI `POST /v1/moderate` trả `spam_score`, `label`, `reason`;
-  không tự quyết `status`.
+- FastAPI `POST /v1/moderate` trả `spam_score`, `targeted_abuse_score`,
+  `label`, `reason`; không tự quyết `status`.
 - Laravel áp ngưỡng theo từng phòng để chọn `published` hoặc `pending_review`.
   Không tự động `hidden` theo AI chưa chốt.
 - Timeout/lỗi AI (bao gồm 504) fallback `pending_review`.
@@ -26,7 +26,10 @@ Dùng khi sửa FastAPI, Laravel moderation, idempotency, polling hoặc fixture
 1. Đọc `docs/CONTRACT.md`, `apps/ai-service/main.py`,
    `apps/ai-service/tests/` và moderation controllers của Laravel.
 2. Đối chiếu model/contract trước khi sửa:
-   `spam_score`, `label`, `reason` không được đổi thành legacy `status`.
+   `spam_score`, `targeted_abuse_score`, `label`, `reason` không được đổi
+   thành legacy `status`.
+   Chỉ dùng `targeted_abuse_score` có độ tin cậy cao để auto-block; không
+   auto-block chỉ dựa vào keyword/rule hoặc `spam_score`.
 3. Kiểm tra ngưỡng room trong Laravel, không để AI quyết trạng thái.
 4. Kiểm tra timeout/fallback và ghi log moderation; không log raw API key.
 5. Test:

@@ -12,6 +12,7 @@ Request:
   "comment_id": 42,
   "stream_id": 12,
   "author_id": 34,
+  "streamer_name": "Tên người livestream",
   "text": "Bình luận cần kiểm duyệt",
   "threshold": 0.6,
   "recent_hashes": ["sha256:4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"]
@@ -19,33 +20,49 @@ Request:
 ```
 
 `comment_id` and `stream_id` are database integer IDs. `author_id` is nullable
-for comments submitted by an external API client.
+for comments submitted by an external API client. `streamer_name` identifies
+the person currently livestreaming and is optional for older clients.
 `recent_hashes` contains hashes only, never raw recent comment text.
 `threshold` is included as analysis context for older service versions; the AI
 service must not choose a database status.
+
+The model receives the streamer name as untrusted identity context alongside
+the comment. In addition to keyword/rule matches, it considers whether vague
+or indirect hostile remarks are directed at the streamer in the live-chat
+context. Constructive criticism of gameplay, ideas, or the stream itself is
+not a personal attack unless the comment also insults or degrades the person.
 
 Successful response:
 
 ```json
 {
   "spam_score": 0.08,
+  "targeted_abuse_score": 0.0,
   "label": "normal",
   "reason": null
 }
 ```
 
-`spam_score` is a number from 0 through 1. `label` is an analysis label:
+`spam_score` and `targeted_abuse_score` are numbers from 0 through 1.
+`targeted_abuse_score` estimates whether the comment is a personal attack
+directed at the streamer; it is separate from the general spam/toxicity score.
+`label` is an analysis label:
 `normal`, `spam`, or `review`; `reason` is an optional human-readable
 explanation. Laravel compares `spam_score` with the stream's current
 `spam_threshold`: scores below the threshold become `published`, and scores at
-or above it become `pending_review`. AI results never set `hidden`.
+or above it become `pending_review`. A targeted-abuse score of 0.80 or higher
+also sends the comment to review and automatically blocks its authenticated
+author from that channel, independent of the spam threshold. Keyword/rule
+matches alone do not trigger this block. AI results never set `hidden`.
 
 During migration, Laravel accepts the legacy `status` field (`published` or
 `pending_review`) when `label` is absent, but validates and ignores that field;
 the score and Laravel threshold remain authoritative. Invalid/missing scores,
-invalid labels or legacy statuses, timeouts, and unavailable AI service fail
-closed: the web application stores the comment as `pending_review` with
-`moderation_source=fallback_pending`.
+invalid `targeted_abuse_score`, invalid labels or legacy statuses, timeouts,
+and unavailable AI service fail closed: the web application stores the
+comment as `pending_review` with `moderation_source=fallback_pending`.
+For compatibility with older AI services, an omitted `targeted_abuse_score`
+is treated as zero and cannot cause an automatic block.
 
 The Laravel `ModerationClientInterface` is the integration seam. Select the
 local `MockModerationClient` or `HttpModerationClient` with
@@ -172,8 +189,10 @@ filters. Approve, hide, and restore actions append `moderation_logs` records,
 including the previous and new statuses and reasons. Admin-only statistics
 are available at `/admin/statistics`.
 
-An authenticated viewer who accumulates 3 AI-flagged comments on a channel
-whose scores meet that channel's moderation threshold is blocked permanently
-from that channel. The block removes the channel subscription and is recorded
-as an `auto_block` moderation log for the triggering comment. Owners or admins
-can still remove the block from the channel block list.
+An authenticated viewer is blocked permanently from a channel when the AI
+returns a `targeted_abuse_score` of at least 0.80 for a personal attack aimed
+at that channel's streamer. Ordinary spam, non-targeted profanity, and
+constructive criticism do not trigger automatic blocking solely from rules.
+The block removes the channel subscription and is recorded as an `auto_block`
+moderation log for the triggering comment. Owners or admins can still remove
+the block from the channel block list.
