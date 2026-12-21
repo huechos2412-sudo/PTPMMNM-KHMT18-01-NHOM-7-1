@@ -22,11 +22,14 @@ The moderation model is `qwen2.5:3b` by default. It runs on the local Ollama
 server at `http://127.0.0.1:11434`; prompts and comments are not sent to a cloud
 API. FastAPI applies local spam-phrase, multiple-link, recent-hash, and
 repeated-text rules first. High-confidence rule scores (at least `0.75`) return
-without model inference; other comments use Ollama. The inference timeout
-defaults to 2 seconds, leaving time for Laravel's 3-second HTTP timeout and
-safe `pending_review` fallback. A cold or slow model may therefore produce a
-fallback rather than a model score. The service logs inference duration and
-outcome without logging comment text.
+without model inference; other comments use Ollama. FastAPI warms the model
+during startup with a 30-second cold-start budget and requests that Ollama keep
+it loaded (`keep_alive=-1`). This uses the model's memory (about 2.2 GB for the
+current `qwen2.5:3b` on the tested host) while Ollama is running. Warm inference
+is expected to fit Laravel's 3-second outbound timeout; if warm-up or inference
+fails, the service reports degraded health and Laravel safely holds comments
+for review. The service logs inference duration and outcome without logging
+comment text.
 
 The API returns analysis only. `label` is `normal` below score `0.30`,
 `review` from `0.30` to below `0.60`, and `spam` at `0.60` or higher. These
@@ -40,13 +43,13 @@ Optional environment variables:
 ```powershell
 $env:OLLAMA_URL = "http://127.0.0.1:11434"
 $env:OLLAMA_MODEL = "qwen2.5:3b"
-$env:OLLAMA_TIMEOUT_SECONDS = "2"
+$env:OLLAMA_TIMEOUT_SECONDS = "30"
 ```
 
-Keep `OLLAMA_TIMEOUT_SECONDS` below Laravel's `AI_SERVICE_TIMEOUT` (default
-`3`) with room for HTTP and persistence overhead. Increasing it may cause
-Laravel to time out first; in that case Laravel still stores the comment as
-`pending_review`/`fallback_pending`.
+`OLLAMA_TIMEOUT_SECONDS` is the cold-start/warm-up budget inside FastAPI and is
+not the Laravel request budget. Keep Laravel's `AI_SERVICE_TIMEOUT` at `3`
+seconds for warmed requests. Restart FastAPI after changing these settings so
+startup warm-up runs before accepting moderation traffic.
 
 ## Simulate failures
 

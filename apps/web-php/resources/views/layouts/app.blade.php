@@ -48,7 +48,18 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
             </button>
             @auth
-                <span class="header-avatar" title="{{ auth()->user()->name }}">{{ mb_substr(auth()->user()->name, 0, 1) }}</span>
+                <div class="account-menu">
+                    <button class="header-avatar account-toggle" type="button" aria-label="Mở menu tài khoản" aria-expanded="false" aria-controls="account-dropdown" title="{{ auth()->user()->name }}">
+                        {{ mb_substr(auth()->user()->name, 0, 1) }}
+                    </button>
+                    <div class="account-dropdown" id="account-dropdown" hidden>
+                        <p class="account-name">{{ auth()->user()->name }}</p>
+                        <form method="POST" action="{{ route('logout') }}">
+                            @csrf
+                            <button type="submit">Đăng xuất</button>
+                        </form>
+                    </div>
+                </div>
             @else
                 <a class="login-button" href="{{ route('login') }}">Đăng nhập</a>
             @endauth

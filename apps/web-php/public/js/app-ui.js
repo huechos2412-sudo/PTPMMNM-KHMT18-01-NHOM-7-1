@@ -3,6 +3,9 @@
     const themeButton = document.querySelector('.theme-toggle');
     const mobileMenuButton = document.querySelector('.mobile-menu-toggle');
     const mobileNav = document.querySelector('.mobile-nav');
+    const accountMenu = document.querySelector('.account-menu');
+    const accountButton = accountMenu?.querySelector('.account-toggle');
+    const accountDropdown = accountMenu?.querySelector('.account-dropdown');
 
     document.querySelector('.sidebar-toggle')?.addEventListener('click', () => {
         if (window.innerWidth <= 760) {
@@ -16,6 +19,31 @@
         if (!menu) return;
         menu.hidden = !menu.hidden;
         event.currentTarget.setAttribute('aria-expanded', String(!menu.hidden));
+    });
+    accountButton?.addEventListener('click', () => {
+        if (!accountDropdown) return;
+        accountDropdown.hidden = !accountDropdown.hidden;
+        accountButton.setAttribute('aria-expanded', String(!accountDropdown.hidden));
+    });
+    document.addEventListener('click', (event) => {
+        if (!accountMenu?.contains(event.target) && accountDropdown && !accountDropdown.hidden) {
+            accountDropdown.hidden = true;
+            accountButton?.setAttribute('aria-expanded', 'false');
+        }
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && accountDropdown && !accountDropdown.hidden) {
+            accountDropdown.hidden = true;
+            accountButton?.setAttribute('aria-expanded', 'false');
+            accountButton?.focus();
+        }
+    });
+    document.querySelectorAll('[data-confirm-end-stream]').forEach((form) => {
+        form.addEventListener('submit', (event) => {
+            if (!window.confirm('Bạn có chắc muốn kết thúc livestream này?')) {
+                event.preventDefault();
+            }
+        });
     });
     document.querySelectorAll('.filter-chip').forEach((chip) => {
         chip.addEventListener('click', () => {

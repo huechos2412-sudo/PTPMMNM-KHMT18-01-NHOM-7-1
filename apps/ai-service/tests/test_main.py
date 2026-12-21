@@ -1,3 +1,4 @@
+import asyncio
 import json
 import socket
 import time
@@ -9,12 +10,14 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+import main
 from main import (
     LocalModelResult,
     ModerateRequest,
     analyze_with_local_model,
     moderate,
     score_comment,
+    warmup_local_model,
 )
 
 
@@ -34,8 +37,58 @@ class LocalModerationTests(TestCase):
         self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/chat")
         self.assertEqual(request_body["model"], "qwen2.5:3b")
         self.assertFalse(request_body["stream"])
-        self.assertEqual(urlopen.call_args.kwargs["timeout"], 2.0)
+        self.assertEqual(request_body["keep_alive"], -1)
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 30.0)
         self.assertEqual(result.spam_score, 0.12)
+
+    def test_startup_warmup_marks_model_ready_after_success(self):
+        original_model_ready = main.model_ready
+        self.addCleanup(setattr, main, "model_ready", original_model_ready)
+        main.model_ready = False
+
+        with patch("main.analyze_with_local_model") as analyze:
+            warmup_local_model()
+
+        analyze.assert_called_once_with("LiveGuard startup warm-up")
+        self.assertTrue(main.model_ready)
+
+    def test_startup_warmup_keeps_service_degraded_on_model_timeout(self):
+        original_model_ready = main.model_ready
+        self.addCleanup(setattr, main, "model_ready", original_model_ready)
+        main.model_ready = True
+
+        with patch("main.analyze_with_local_model", side_effect=HTTPException(status_code=504, detail="timeout")):
+            warmup_local_model()
+
+        self.assertFalse(main.model_ready)
+
+    def test_app_lifespan_runs_model_warmup(self):
+        async def run_lifespan():
+            async with main.app.router.lifespan_context(main.app):
+                pass
+
+        with patch("main.warmup_local_model") as warmup:
+            asyncio.run(run_lifespan())
+
+        warmup.assert_called_once_with()
+
+    def test_benign_vietnamese_and_english_comments_return_normal_analysis(self):
+        comments = (
+            "Xin chào mọi người, hôm nay stream vui quá!",
+            "Hello everyone, I am enjoying the stream.",
+            "Chào bạn nhé, cảm ơn đã xem stream.",
+        )
+
+        for text in comments:
+            with self.subTest(text=text):
+                payload = ModerateRequest(comment_id=1, stream_id=1, text=text)
+                with patch("main.analyze_with_local_model", return_value=LocalModelResult(spam_score=0.05)):
+                    result = moderate(payload, x_simulate_error=None)
+
+                self.assertEqual(result.spam_score, 0.05)
+                self.assertEqual(result.label, "normal")
+                self.assertIsNone(result.reason)
+                self.assertNotIn("status", result.model_dump())
 
     def test_inference_timeout_is_bounded_and_returns_gateway_timeout(self):
         with patch("main.urllib.request.urlopen", side_effect=socket.timeout):

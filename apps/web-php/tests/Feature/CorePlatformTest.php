@@ -90,6 +90,43 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
+    public function test_authenticated_user_can_open_stream_creation_form(): void
+    {
+        $user = User::factory()->create(['role' => 'streamer']);
+
+        $this->actingAs($user)
+            ->get(route('streams.create'))
+            ->assertOk()
+            ->assertSee('Tạo & chuẩn bị Livestream')
+            ->assertSee('href="'.route('streams.create').'"', false)
+            ->assertSee('name="spam_threshold"', false);
+    }
+
+    public function test_guest_is_redirected_from_stream_creation_form_to_login(): void
+    {
+        $this->get(route('streams.create'))
+            ->assertRedirect(route('login'));
+    }
+
+    public function test_account_menu_posts_logout_and_clears_the_authenticated_session(): void
+    {
+        $user = User::factory()->create(['role' => 'viewer']);
+
+        $this->actingAs($user)
+            ->get(route('streams.index'))
+            ->assertOk()
+            ->assertSee('account-toggle', false)
+            ->assertSee('aria-controls="account-dropdown"', false)
+            ->assertSee('action="'.route('logout').'"', false)
+            ->assertSee('name="_token"', false)
+            ->assertSee('Đăng xuất');
+
+        $this->post(route('logout'))
+            ->assertRedirect(route('streams.index'));
+
+        $this->assertGuest();
+    }
+
     public function test_whitespace_only_comments_are_rejected(): void
     {
         $viewer = User::factory()->create(['role' => 'viewer']);
@@ -603,13 +640,47 @@ class CorePlatformTest extends TestCase
             'action' => 'fallback_pending',
             'old_status' => 'pending_review',
             'new_status' => 'pending_review',
+            'new_reason' => 'Fallback (source: fallback_pending): AI moderation failed (RuntimeException); manual review required.',
         ]);
         Log::shouldHaveReceived('warning')
             ->once()
             ->with('AI moderation failed; comment held for manual review.', [
                 'comment_id' => $comment->id,
+                'source' => 'fallback_pending',
+                'failure_reason' => 'Fallback (source: fallback_pending): AI moderation failed (RuntimeException); manual review required.',
                 'exception_type' => \RuntimeException::class,
             ]);
+    }
+
+    public function test_http_504_fallback_records_safe_source_and_reason(): void
+    {
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => Http::response([
+                'detail' => 'Local AI model timed out.',
+            ], 504),
+        ]);
+
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($viewer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'moderation-http-504')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'A harmless greeting'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'pending_review')
+            ->assertJsonPath('moderation_fallback', true);
+
+        $comment = Comment::where('idempotency_key', 'moderation-http-504')->firstOrFail();
+        $this->assertDatabaseHas('comments', [
+            'id' => $comment->id,
+            'moderation_source' => 'fallback_pending',
+            'spam_score' => null,
+        ]);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $comment->id,
+            'action' => 'fallback_pending',
+            'new_reason' => 'Fallback (source: fallback_pending): AI service returned HTTP 504; manual review required.',
+        ]);
     }
 
     public function test_http_moderation_client_publishes_a_valid_decision(): void
@@ -966,6 +1037,85 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertSee('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;', false)
             ->assertDontSee('<script>alert("xss")</script>', false);
+    }
+
+    public function test_stream_owner_can_end_live_stream_and_listing_shows_offline(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+
+        $this->actingAs($owner)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Kết thúc livestream')
+            ->assertSee(route('streams.end', $stream), false);
+
+        $this->patch(route('streams.end', $stream))
+            ->assertRedirect(route('streams.show', $stream));
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'is_live' => false]);
+
+        $this->get(route('streams.index'))
+            ->assertOk()
+            ->assertSee('OFFLINE');
+    }
+
+    public function test_moderator_can_end_a_live_stream(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $moderator = User::factory()->create(['role' => 'moderator']);
+        $stream = $this->stream($owner);
+
+        $this->actingAs($moderator)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Kết thúc livestream');
+
+        $this->patch(route('streams.end', $stream))
+            ->assertRedirect(route('streams.show', $stream));
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'is_live' => false]);
+    }
+
+    public function test_admin_can_end_any_live_stream(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $stream = $this->stream($owner);
+
+        $this->actingAs($admin)
+            ->patch(route('streams.end', $stream))
+            ->assertRedirect(route('streams.show', $stream));
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'is_live' => false]);
+    }
+
+    public function test_viewer_and_non_owner_streamer_cannot_end_a_live_stream(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+
+        foreach ([
+            User::factory()->create(['role' => 'viewer']),
+            User::factory()->create(['role' => 'streamer']),
+        ] as $unauthorizedUser) {
+            $this->actingAs($unauthorizedUser)
+                ->patch(route('streams.end', $stream))
+                ->assertForbidden();
+        }
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'is_live' => true]);
+    }
+
+    public function test_guest_is_redirected_before_ending_a_live_stream(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+
+        $this->patch(route('streams.end', $stream))
+            ->assertRedirect(route('login'));
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'is_live' => true]);
     }
 
     public function test_streamer_cannot_edit_another_stream(): void

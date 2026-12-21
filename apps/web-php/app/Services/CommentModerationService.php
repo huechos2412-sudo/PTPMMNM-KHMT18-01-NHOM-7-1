@@ -7,6 +7,7 @@ use App\DTO\ModerationDecision;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -39,8 +40,11 @@ class CommentModerationService
                 'recent_hashes' => $recentHashes,
             ]);
         } catch (Throwable $exception) {
+            $failureReason = $this->fallbackReason($exception);
             Log::warning('AI moderation failed; comment held for manual review.', [
                 'comment_id' => $comment->id,
+                'source' => 'fallback_pending',
+                'failure_reason' => $failureReason,
                 'exception_type' => $exception::class,
             ]);
 
@@ -50,7 +54,7 @@ class CommentModerationService
                 spamScore: null,
                 source: 'fallback_pending',
                 action: 'fallback_pending',
-                reason: 'AI moderation was unavailable; manual review is required.',
+                reason: $failureReason,
             );
 
             return;
@@ -66,6 +70,21 @@ class CommentModerationService
             action: 'ai_moderate',
             reason: $this->decisionReason($decision),
         );
+    }
+
+    private function fallbackReason(Throwable $exception): string
+    {
+        if ($exception instanceof ConnectionException) {
+            $detail = 'AI request timed out or the service could not be reached';
+        } elseif (preg_match('/^AI moderation service returned HTTP ([1-5][0-9]{2})$/', $exception->getMessage(), $matches) === 1) {
+            $detail = 'AI service returned HTTP '.$matches[1];
+        } elseif ($exception instanceof \UnexpectedValueException) {
+            $detail = 'AI response did not match the moderation contract';
+        } else {
+            $detail = 'AI moderation failed ('.$exception::class.')';
+        }
+
+        return 'Fallback (source: fallback_pending): '.$detail.'; manual review required.';
     }
 
     private function decisionReason(ModerationDecision $decision): ?string

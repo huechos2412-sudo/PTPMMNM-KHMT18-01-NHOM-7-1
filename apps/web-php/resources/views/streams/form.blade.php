@@ -66,7 +66,7 @@
                 <input type="file" name="thumbnail" accept="image/jpeg,image/png,image/webp">
             </label>
             <label class="studio-threshold">Ngưỡng chặn spam AI
-                <div><input type="range" name="spam_threshold" min="0" max="1" step="0.01" value="{{ old('spam_threshold', $stream->spam_threshold ?? 0.60 }}"><output data-threshold-output>{{ number_format((float) old('spam_threshold', $stream->spam_threshold ?? 0.60), 2) }}</output></div>
+                <div><input type="range" name="spam_threshold" min="0" max="1" step="0.01" value="{{ old('spam_threshold', $stream->spam_threshold ?? 0.60) }}"><output data-threshold-output>{{ number_format((float) old('spam_threshold', $stream->spam_threshold ?? 0.60), 2) }}</output></div>
             </label>
             <input type="hidden" name="is_live" value="0">
             <div class="studio-actions">

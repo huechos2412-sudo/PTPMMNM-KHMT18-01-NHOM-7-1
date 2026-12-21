@@ -16,4 +16,9 @@ class StreamPolicy
     {
         return $stream->owner_id === $user->id;
     }
+
+    public function end(User $user, Stream $stream): bool
+    {
+        return $user->hasRole('moderator') || $stream->owner_id === $user->id;
+    }
 }

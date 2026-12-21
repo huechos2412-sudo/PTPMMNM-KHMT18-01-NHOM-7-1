@@ -7,21 +7,22 @@ import socket
 import time
 import urllib.error
 import urllib.request
-from typing import List, Literal, Optional
+from contextlib import asynccontextmanager
+from typing import AsyncIterator, List, Literal, Optional
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
 
-app = FastAPI(title="Local AI Spam Moderation Service", version="1.0")
 logger = logging.getLogger("moderation")
+model_ready = False
 
 URL_PATTERN = re.compile(r"https?://[^\s]+|www\.[^\s]+", re.IGNORECASE)
 WORD_PATTERN = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
-OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "2"))
+OLLAMA_TIMEOUT_SECONDS = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "30"))
 REVIEW_LABEL_MIN_SCORE = 0.30
 SPAM_LABEL_MIN_SCORE = 0.60
 RULE_FAST_PATH_MIN_SCORE = 0.75
@@ -84,6 +85,8 @@ def text_hash(text: str) -> str:
 
 
 def analyze_with_local_model(text: str) -> LocalModelResult:
+    global model_ready
+
     schema = {
         "type": "object",
         "properties": {
@@ -96,7 +99,7 @@ def analyze_with_local_model(text: str) -> LocalModelResult:
     request_body = {
         "model": OLLAMA_MODEL,
         "stream": False,
-        "keep_alive": "10m",
+        "keep_alive": -1,
         "format": schema,
         "options": {"temperature": 0, "num_predict": 128, "num_ctx": 4096},
         "messages": [
@@ -135,6 +138,7 @@ def analyze_with_local_model(text: str) -> LocalModelResult:
             OLLAMA_MODEL,
             (time.perf_counter() - started_at) * 1000,
         )
+        model_ready = False
         raise HTTPException(status_code=504, detail="Local AI model timed out.") from error
     except urllib.error.URLError as error:
         logger.warning(
@@ -142,6 +146,7 @@ def analyze_with_local_model(text: str) -> LocalModelResult:
             OLLAMA_MODEL,
             (time.perf_counter() - started_at) * 1000,
         )
+        model_ready = False
         raise HTTPException(status_code=503, detail="Local AI model is unavailable.") from error
     except (json.JSONDecodeError, OSError) as error:
         logger.warning(
@@ -149,6 +154,7 @@ def analyze_with_local_model(text: str) -> LocalModelResult:
             OLLAMA_MODEL,
             (time.perf_counter() - started_at) * 1000,
         )
+        model_ready = False
         raise HTTPException(status_code=503, detail="Local AI model returned an invalid response.") from error
 
     logger.info(
@@ -162,9 +168,37 @@ def analyze_with_local_model(text: str) -> LocalModelResult:
         result = LocalModelResult.model_validate_json(content)
         if result.reason and result.reason.strip().lower() in {"null", "none"}:
             result.reason = None
+        model_ready = True
         return result
     except (KeyError, TypeError, ValueError) as error:
+        model_ready = False
         raise HTTPException(status_code=502, detail="Local AI model returned an invalid moderation result.") from error
+
+
+def warmup_local_model() -> None:
+    global model_ready
+
+    try:
+        analyze_with_local_model("LiveGuard startup warm-up")
+    except HTTPException as error:
+        model_ready = False
+        logger.warning("ollama_warmup_failed status_code=%s", error.status_code)
+    else:
+        model_ready = True
+        logger.info("ollama_warmup_completed model=%s", OLLAMA_MODEL)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    warmup_local_model()
+    yield
+
+
+app = FastAPI(
+    title="Local AI Spam Moderation Service",
+    version="1.0",
+    lifespan=lifespan,
+)
 
 
 def repeated_text_score(text: str) -> tuple[float, Optional[str]]:
@@ -274,10 +308,11 @@ def health():
         pass
 
     return {
-        "status": "ok" if model_available else "degraded",
+        "status": "ok" if model_available and model_ready else "degraded",
         "engine": "ollama",
         "model": OLLAMA_MODEL,
         "model_available": model_available,
+        "model_ready": model_ready,
         "simulate_error": os.getenv("SIMULATE_ERROR_MODE") or os.getenv("SIMULATE_ERROR"),
     }
 

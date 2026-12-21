@@ -44,6 +44,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/my/streams', [StreamController::class, 'store'])->name('streams.store');
     Route::get('/my/streams/{stream}/edit', [StreamController::class, 'edit'])->name('streams.edit');
     Route::put('/my/streams/{stream}', [StreamController::class, 'update'])->name('streams.update');
+    Route::patch('/my/streams/{stream}/end', [StreamController::class, 'end'])->name('streams.end');
     Route::patch('/moderation/comments/{comment}/{action}', [ModerationController::class, 'update'])
         ->whereIn('action', ['approve', 'hide', 'restore'])
         ->name('moderation.comments.update');

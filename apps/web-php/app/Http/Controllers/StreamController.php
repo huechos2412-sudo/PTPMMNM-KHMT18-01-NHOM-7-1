@@ -164,6 +164,18 @@ class StreamController extends Controller
             ->with('status', 'Đã cập nhật phòng livestream.');
     }
 
+    public function end(Stream $stream): RedirectResponse
+    {
+        $this->authorize('end', $stream);
+
+        if ($stream->is_live) {
+            $stream->update(['is_live' => false]);
+        }
+
+        return redirect()->route('streams.show', $stream)
+            ->with('status', 'Đã kết thúc livestream.');
+    }
+
     /**
      * @return array{title: string, description: ?string, stream_source_url: string, is_live: bool, spam_threshold: float}
      */

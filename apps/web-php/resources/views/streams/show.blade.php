@@ -67,11 +67,22 @@
                     @endif
                 </div>
                 @auth
-                    @can('update', $stream)
+                    @canany(['update', 'end'], $stream)
                         <div class="watch-actions">
+                            @can('update', $stream)
                             <a class="button button-quiet" href="{{ route('streams.edit', $stream) }}">Cài đặt phòng</a>
+                            @endcan
+                            @can('end', $stream)
+                                @if ($stream->is_live)
+                                    <form method="POST" action="{{ route('streams.end', $stream) }}" data-confirm-end-stream>
+                                        @csrf
+                                        @method('PATCH')
+                                        <button class="danger-button end-stream-button" type="submit">Kết thúc livestream</button>
+                                    </form>
+                                @endif
+                            @endcan
                         </div>
-                    @endcan
+                    @endcanany
                 @endauth
             </section>
 

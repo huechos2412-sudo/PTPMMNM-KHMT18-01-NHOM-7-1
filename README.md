@@ -56,7 +56,7 @@ Monorepo chính:
 | Idempotency | Web và API ngoài dùng `Idempotency-Key`. Retry cùng key/cùng nội dung trả lại bình luận cũ; cùng key nhưng nội dung khác nhận HTTP 409. |
 | Bảo vệ nội dung | Blade escape nội dung bằng cú pháp `{{ }}`; feed công khai chỉ trả `published`. |
 
-FastAPI dùng rule nhanh cho tín hiệu spam rõ ràng (ví dụ nhiều liên kết); các trường hợp còn lại gọi mô hình Ollama với timeout mặc định 2 giây. Khi mô hình quá chậm hoặc lỗi, Laravel giữ bình luận ở hàng chờ thay vì chờ kéo dài hay công khai nội dung. Với `AI_SERVICE_TIMEOUT=3`, đặt `OLLAMA_TIMEOUT_SECONDS` thấp hơn để chừa thời gian cho Laravel xử lý fallback.
+FastAPI dùng rule nhanh cho tín hiệu spam rõ ràng (ví dụ nhiều liên kết); các trường hợp còn lại gọi mô hình Ollama. FastAPI warm-up model khi khởi động với ngân sách cold-start 30 giây và giữ model trong bộ nhớ để request warm thường hoàn tất dưới timeout Laravel `AI_SERVICE_TIMEOUT=3`. Nếu warm-up/inference lỗi hoặc vượt timeout, Laravel vẫn fail-closed sang `pending_review`; xem `/health` để xác nhận model đã sẵn sàng.
 
 ## Yêu cầu môi trường
 
