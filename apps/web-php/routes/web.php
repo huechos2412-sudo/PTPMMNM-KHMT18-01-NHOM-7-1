@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AdminStatisticsController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\Auth\PasswordResetOtpController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\ChannelBlockController;
 use App\Http\Controllers\ChannelController;
@@ -35,6 +36,16 @@ Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
     Route::post('/login', [AuthenticatedSessionController::class, 'store'])
         ->middleware('throttle:5,1');
+    Route::get('/forgot-password', [PasswordResetOtpController::class, 'create'])
+        ->name('password.request');
+    Route::post('/forgot-password', [PasswordResetOtpController::class, 'send'])
+        ->middleware('throttle:5,1')
+        ->name('password.email');
+    Route::get('/reset-password', [PasswordResetOtpController::class, 'edit'])
+        ->name('password.reset');
+    Route::post('/reset-password', [PasswordResetOtpController::class, 'update'])
+        ->middleware('throttle:10,1')
+        ->name('password.update');
 });
 
 Route::middleware('auth')->group(function (): void {

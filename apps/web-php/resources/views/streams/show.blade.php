@@ -307,6 +307,33 @@
                 Tin nhắn mới bên dưới
             </button>
 
+            <section class="chat-engagement" aria-label="Tương tác với buổi phát trực tiếp">
+                <div class="subscriber-mode">
+                    <span class="subscriber-mode-icon" aria-hidden="true">ⓘ</span>
+                    <div class="subscriber-mode-copy">
+                        <strong>Chế độ chỉ dành cho người đăng ký kênh</strong>
+                        <span class="subscriber-mode-note" data-subscriber-note>Đang tắt · Bản xem trước, chưa giới hạn người gửi.</span>
+                    </div>
+                    <button class="subscriber-mode-toggle" type="button" aria-pressed="false" data-subscriber-toggle>
+                        <span data-subscriber-state>Tắt</span>
+                    </button>
+                </div>
+                <div class="engagement-actions" role="group" aria-label="Quà tặng, ủng hộ và cảm xúc">
+                    <button class="engagement-button" type="button" data-engagement-open="gifts" aria-label="Mở quà tặng" title="Quà tặng">
+                        <span aria-hidden="true">🎁</span><span class="engagement-button-label">Quà tặng</span>
+                    </button>
+                    <button class="engagement-button" type="button" data-engagement-open="support" aria-label="Ủng hộ chủ livestream" title="Ủng hộ">
+                        <span aria-hidden="true">💝</span><span class="engagement-button-label">Ủng hộ</span>
+                    </button>
+                    <span class="engagement-divider" aria-hidden="true"></span>
+                    <button class="reaction-button" type="button" data-reaction="❤️" aria-label="Thả tim" title="Thả tim">❤️</button>
+                    <button class="reaction-button" type="button" data-reaction="👏" aria-label="Vỗ tay" title="Vỗ tay">👏</button>
+                    <button class="reaction-button" type="button" data-reaction="🔥" aria-label="Thả lửa" title="Thả lửa">🔥</button>
+                </div>
+                <p class="engagement-disclaimer" data-engagement-feedback role="status">Quà tặng và ủng hộ hiện chỉ là bản xem trước, chưa phát sinh giao dịch.</p>
+                <span class="sr-only" data-reaction-feedback aria-live="polite"></span>
+            </section>
+
             @auth
                 <form id="comment-form" class="comment-form">
                     @csrf
@@ -333,6 +360,53 @@
             @else
                 <p class="login-prompt"><a href="{{ route('login') }}">Đăng nhập</a> để tham gia trò chuyện.</p>
             @endauth
+
+            <dialog class="engagement-dialog" aria-labelledby="engagement-dialog-title" data-engagement-dialog>
+                <header class="engagement-dialog-header">
+                    <div>
+                        <p class="eyebrow">LIVEGUARD · BẢN XEM TRƯỚC</p>
+                        <h2 id="engagement-dialog-title" data-engagement-title>Quà tặng</h2>
+                    </div>
+                    <button class="icon-button" type="button" aria-label="Đóng" data-engagement-close>×</button>
+                </header>
+                <div class="engagement-dialog-content">
+                    <p class="engagement-demo-note">Các lựa chọn bên dưới chỉ minh họa giao diện. Chưa có thanh toán hoặc gửi quà thật.</p>
+                    <div class="gift-grid" data-engagement-panel="gifts">
+                        <button class="gift-card" type="button" data-gift-name="Trái tim" data-gift-price="20"><span aria-hidden="true">💖</span><strong>Trái tim</strong><small>20 điểm demo</small></button>
+                        <button class="gift-card" type="button" data-gift-name="Bông hoa" data-gift-price="50"><span aria-hidden="true">🌷</span><strong>Bông hoa</strong><small>50 điểm demo</small></button>
+                        <button class="gift-card" type="button" data-gift-name="Pháo hoa" data-gift-price="100"><span aria-hidden="true">🎆</span><strong>Pháo hoa</strong><small>100 điểm demo</small></button>
+                        <button class="gift-card" type="button" data-gift-name="Cúp vàng" data-gift-price="250"><span aria-hidden="true">🏆</span><strong>Cúp vàng</strong><small>250 điểm demo</small></button>
+                        <button class="gift-card" type="button" data-gift-name="Tên lửa" data-gift-price="500"><span aria-hidden="true">🚀</span><strong>Tên lửa</strong><small>500 điểm demo</small></button>
+                        <button class="gift-card" type="button" data-gift-name="Ngôi sao" data-gift-price="1000"><span aria-hidden="true">⭐</span><strong>Ngôi sao</strong><small>1.000 điểm demo</small></button>
+                    </div>
+                    <div class="support-options" data-engagement-panel="support" hidden>
+                        <button class="support-option" type="button" data-support-name="Quà tặng" data-support-description="Chọn một món quà để gửi lời cổ vũ.">
+                            <span aria-hidden="true">🎁</span><span><strong>Quà tặng</strong><small>Thể hiện sự ủng hộ bằng quà</small></span><span aria-hidden="true">›</span>
+                        </button>
+                        <button class="support-option" type="button" data-support-name="Super Chat" data-support-description="Làm nổi bật lời nhắn của bạn trong buổi live.">
+                            <span aria-hidden="true">💬</span><span><strong>Super Chat</strong><small>Gửi lời nhắn nổi bật</small></span><span aria-hidden="true">›</span>
+                        </button>
+                        <button class="support-option" type="button" data-support-name="Hội viên" data-support-description="Khám phá đặc quyền dành cho hội viên kênh.">
+                            <span aria-hidden="true">🌟</span><span><strong>Hội viên</strong><small>Đặc quyền dành cho hội viên</small></span><span aria-hidden="true">›</span>
+                        </button>
+                        <button class="support-option" type="button" data-support-name="Tặng gói hội viên" data-support-description="Tặng trải nghiệm hội viên cho người xem khác.">
+                            <span aria-hidden="true">🎀</span><span><strong>Tặng gói hội viên</strong><small>Chia sẻ hội viên với người xem</small></span><span aria-hidden="true">›</span>
+                        </button>
+                    </div>
+                    <div class="engagement-selection" data-engagement-selection hidden>
+                        <span class="engagement-selection-icon" aria-hidden="true" data-selection-icon>✨</span>
+                        <div>
+                            <strong data-selection-title></strong>
+                            <p data-selection-description></p>
+                        </div>
+                    </div>
+                    <div class="engagement-dialog-footer">
+                        <span role="status" data-engagement-result></span>
+                        <button class="button-quiet" type="button" data-engagement-back hidden>Quay lại</button>
+                        <button type="button" data-engagement-preview disabled>Xem trước</button>
+                    </div>
+                </div>
+            </dialog>
         </section>
     </div>
 
@@ -367,4 +441,5 @@
 
 @push('scripts')
     <script src="{{ asset('js/comments.js') }}" defer></script>
+    <script src="{{ asset('js/chat-engagement.js') }}" defer></script>
 @endpush

@@ -18,5 +18,6 @@
             <input id="password_confirmation" name="password_confirmation" type="password" required autocomplete="new-password">
             <button type="submit">Tạo tài khoản</button>
         </form>
+        <p>Đã có tài khoản? <a href="{{ route('login') }}">Đăng nhập</a></p>
     </section>
 @endsection

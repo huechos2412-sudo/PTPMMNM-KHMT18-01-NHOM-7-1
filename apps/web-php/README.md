@@ -73,6 +73,8 @@ deploying. Public demo media URLs are used for the seed streams.
 
 - Register/login/logout with session regeneration, CSRF, login throttling, and
   viewer-only self-registration.
+- Password recovery using a six-digit email OTP, stored hashed, expiring after
+  10 minutes, with a 60-second resend cooldown and limited verification attempts.
 - Role policies: admins bypass policies, moderators review comments, and
   streamers create/edit their own rooms including spam threshold.
 - Public room pages with MP4/HLS video sources, escaped Blade comments, private
@@ -105,3 +107,25 @@ The app's seed accounts/password and third-party media sources are for local
 development only.
 
 Run the automated feature tests with `php artisan test`.
+
+## Gmail delivery for password recovery
+
+The default `MAIL_MAILER=log` writes email content to the application log and
+does not deliver it to Gmail. To send recovery OTPs, configure the app's private
+`apps/web-php/.env` with Gmail SMTP and a Google App Password (not the Gmail
+account password):
+
+```dotenv
+MAIL_MAILER=smtp
+MAIL_SCHEME=tls
+MAIL_HOST=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=your-address@gmail.com
+MAIL_PASSWORD=your-google-app-password
+MAIL_FROM_ADDRESS=your-address@gmail.com
+MAIL_FROM_NAME=LiveGuard
+```
+
+Enable 2-Step Verification on the Google account and create an App Password.
+Keep these values out of source control and clear cached Laravel configuration
+after changing them with `php artisan config:clear`.
