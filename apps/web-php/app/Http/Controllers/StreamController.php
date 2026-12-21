@@ -67,6 +67,12 @@ class StreamController extends Controller
         $canModerate = $user?->can('moderateComments', $stream) ?? false;
         $canManageComments = $user?->can('manageComments', $stream) ?? false;
         $canInspectModeration = $user?->can('inspectModeration', $stream) ?? false;
+        $channelOwner = $stream->owner;
+        $channelOwner->loadCount('subscribers');
+        $canSubscribe = $user !== null
+            && $user->id !== $channelOwner->id
+            && $user->can('subscribe', $channelOwner);
+        $isSubscribed = $user?->subscriptions()->whereKey($channelOwner->id)->exists() ?? false;
         $visibleStatuses = $canInspectModeration
             ? ['published', 'pending_review', 'hidden']
             : ['published'];
@@ -112,6 +118,8 @@ class StreamController extends Controller
             'canModerate',
             'canManageComments',
             'canInspectModeration',
+            'canSubscribe',
+            'isSubscribed',
         ));
     }
 

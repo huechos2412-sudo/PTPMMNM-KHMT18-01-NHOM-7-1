@@ -57,10 +57,22 @@
                     <div class="channel-line">
                         <span class="channel-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
                         <a class="channel-name-link" href="{{ route('channels.show', $stream->owner) }}"><strong>{{ $stream->owner->name }}</strong></a>
-                        @if (auth()->id() !== $stream->owner_id)
-                            <a class="channel-subscribe-cta" href="{{ route('channels.show', $stream->owner) }}" aria-label="Mở kênh {{ $stream->owner->name }} để đăng ký">
-                                Đăng ký kênh
-                            </a>
+                        <span class="channel-subscriber-count">{{ number_format($stream->owner->subscribers_count) }} người đăng ký</span>
+                        @if ($canSubscribe)
+                            @if ($isSubscribed)
+                                <form class="inline-form" method="POST" action="{{ route('channels.unsubscribe', $stream->owner) }}">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button class="channel-subscribe-cta is-subscribed" type="submit" aria-pressed="true">Đã đăng ký</button>
+                                </form>
+                            @else
+                                <form class="inline-form" method="POST" action="{{ route('channels.subscribe', $stream->owner) }}">
+                                    @csrf
+                                    <button class="channel-subscribe-cta" type="submit">Đăng ký kênh</button>
+                                </form>
+                            @endif
+                        @elseif (! auth()->check() && $stream->owner_id !== auth()->id())
+                            <a class="channel-subscribe-cta" href="{{ route('login') }}">Đăng nhập để đăng ký</a>
                         @endif
                         <span aria-hidden="true">·</span>
                         <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : 'Phòng đã kết thúc' }}</span>
@@ -317,11 +329,17 @@
                     <span class="subscriber-mode-icon" aria-hidden="true">ⓘ</span>
                     <div class="subscriber-mode-copy">
                         <strong>Chế độ chỉ dành cho người đăng ký kênh</strong>
-                        <span class="subscriber-mode-note" data-subscriber-note>Đang tắt · Bản xem trước, chưa giới hạn người gửi.</span>
+                        @if (auth()->user()?->hasRole('admin'))
+                            <span class="subscriber-mode-note" data-subscriber-note>Đang tắt · Bản xem trước, chưa giới hạn người gửi.</span>
+                        @else
+                            <span class="subscriber-mode-note">Chỉ quản trị viên mới có thể thay đổi chế độ này.</span>
+                        @endif
                     </div>
-                    <button class="subscriber-mode-toggle" type="button" aria-pressed="false" data-subscriber-toggle>
-                        <span data-subscriber-state>Tắt</span>
-                    </button>
+                    @if (auth()->user()?->hasRole('admin'))
+                        <button class="subscriber-mode-toggle" type="button" aria-pressed="false" data-subscriber-toggle>
+                            <span data-subscriber-state>Tắt</span>
+                        </button>
+                    @endif
                 </div>
                 <div class="engagement-actions" role="group" aria-label="Quà tặng, ủng hộ và cảm xúc">
                     <button class="engagement-button" type="button" data-engagement-open="gifts" aria-label="Mở quà tặng" title="Quà tặng">

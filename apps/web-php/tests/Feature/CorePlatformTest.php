@@ -1832,6 +1832,40 @@ class CorePlatformTest extends TestCase
             ->assertSee('OFFLINE');
     }
 
+    public function test_viewer_can_subscribe_and_unsubscribe_directly_from_a_live_room(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee(route('channels.subscribe', $streamer), false)
+            ->assertSee('Đăng ký kênh')
+            ->assertSee('0 người đăng ký');
+
+        $this->actingAs($viewer)
+            ->post(route('channels.subscribe', $streamer))
+            ->assertRedirect();
+
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee(route('channels.unsubscribe', $streamer), false)
+            ->assertSee('Đã đăng ký')
+            ->assertSee('1 người đăng ký');
+
+        $this->actingAs($viewer)
+            ->delete(route('channels.unsubscribe', $streamer))
+            ->assertRedirect();
+
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertSee(route('channels.subscribe', $streamer), false)
+            ->assertSee('0 người đăng ký');
+    }
+
     public function test_streamer_can_hide_and_soft_delete_owned_content_but_not_another_channels(): void
     {
         $owner = User::factory()->create(['role' => 'streamer']);

@@ -572,8 +572,10 @@ details li { line-height: 1.6; }
 .channel-content-title{align-items:flex-start;display:flex;gap:8px;justify-content:space-between;margin-top:10px}.channel-content-title strong{color:var(--text);font-size:15px;line-height:1.4}.channel-content-title .youtube-badge{flex:0 0 auto;position:static}.channel-content-details>p{color:var(--text-muted);font-size:13px;margin:6px 0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .channel-block-form,.channel-about,.blocked-users-page,.channel-blocked-notice{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:20px auto;max-width:900px;padding:22px}
 .channel-name-link{color:var(--text)}.channel-name-link:hover{color:var(--accent)}
-.channel-subscribe-cta { background: var(--text); border-radius: 99px; color: var(--bg); display: inline-flex; font-size: 10px; font-weight: 750; line-height: 1; padding: 8px 11px; white-space: nowrap; }
+.channel-subscribe-cta { background: var(--text); border: 0; border-radius: 99px; color: var(--bg); cursor: pointer; display: inline-flex; font-size: 10px; font-weight: 750; line-height: 1; min-height: 30px; padding: 8px 11px; white-space: nowrap; }
 .channel-subscribe-cta:hover { background: var(--surface-soft); color: var(--text); text-decoration: none; }
+.channel-subscribe-cta.is-subscribed { background: var(--surface-raised); color: var(--text); }
+.channel-subscriber-count { color: var(--text-muted); font-size: 10px; white-space: nowrap; }
 .blocked-users-page h1{margin-top:16px}.blocked-users-page>p{line-height:1.6}
 .studio-content-actions{align-items:center;display:flex;flex-wrap:wrap;gap:10px;margin:18px auto;max-width:1120px}.studio-content-actions form{margin:0}
 .block-user-form{margin:22px 0}.block-user-form label{display:block;font-weight:650;margin-bottom:8px}.block-user-form>div{display:flex;gap:10px}.block-user-form input{background:var(--surface-raised);border:1px solid var(--line);border-radius:8px;color:var(--text);flex:1;min-width:0;padding:11px 12px}
