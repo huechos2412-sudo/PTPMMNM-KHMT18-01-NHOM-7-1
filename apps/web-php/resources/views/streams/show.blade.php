@@ -57,6 +57,11 @@
                     <div class="channel-line">
                         <span class="channel-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
                         <a class="channel-name-link" href="{{ route('channels.show', $stream->owner) }}"><strong>{{ $stream->owner->name }}</strong></a>
+                        @if (auth()->id() !== $stream->owner_id)
+                            <a class="channel-subscribe-cta" href="{{ route('channels.show', $stream->owner) }}" aria-label="Mở kênh {{ $stream->owner->name }} để đăng ký">
+                                Đăng ký kênh
+                            </a>
+                        @endif
                         <span aria-hidden="true">·</span>
                         <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : 'Phòng đã kết thúc' }}</span>
                         <span aria-hidden="true">·</span>
