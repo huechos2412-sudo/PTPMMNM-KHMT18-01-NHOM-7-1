@@ -364,9 +364,10 @@
                         <span class="comment-avatar compose-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
                         <div class="comment-compose-fields">
                             <label class="sr-only" for="comment-body">Nội dung bình luận</label>
-                            <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." required></textarea>
+                            <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." aria-describedby="comment-enter-help" required></textarea>
                             <div class="comment-form-footer">
                                 <span id="comment-feedback" class="muted" role="status"></span>
+                                <span class="comment-enter-hint" id="comment-enter-help">Enter gửi · Shift+Enter xuống dòng</span>
                                 <span class="character-count" id="comment-character-count">0/2000</span>
                                 <button type="submit">Gửi</button>
                             </div>

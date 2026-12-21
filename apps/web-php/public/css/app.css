@@ -363,6 +363,7 @@ body[data-theme="light"] .sun-icon { display: block; }
 .comment-form textarea::placeholder, input::placeholder { color: var(--text-faint); }
 .comment-form-footer { gap: 8px; margin-top: 8px; }
 .comment-form-footer .muted { flex: 1; font-size: 10px; }
+.comment-enter-hint { color: var(--text-faint); font-size: 9px; white-space: nowrap; }
 .character-count { color: var(--text-faint); font-size: 9px; font-variant-numeric: tabular-nums; }
 .comment-form-footer button, .small-button, .danger-button { font-size: 10px; min-height: 32px; padding: 7px 10px; }
 .advanced-toggle { color: var(--text-faint); cursor: pointer; display: inline-block; font-size: 10px; margin-top: 6px; }
@@ -530,6 +531,7 @@ details li { line-height: 1.6; }
     .moderation-filters > label { width: 100%; }
     .moderation-filters > label select, .moderation-filters > label input { width: 100%; }
     .filter-heading { flex-basis: 100%; }
+    .comment-enter-hint { font-size: 8px; }
     .chat-engagement { gap: 8px; padding: 10px; }
     .subscriber-mode-copy strong { font-size: 9px; }
     .engagement-actions { gap: 4px; }

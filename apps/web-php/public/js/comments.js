@@ -1003,6 +1003,19 @@
 
     list.scrollTop = list.scrollHeight;
     const commentInput = document.getElementById('comment-body');
+    commentInput?.addEventListener('keydown', (event) => {
+        if (
+            event.key !== 'Enter'
+            || event.shiftKey
+            || event.isComposing
+            || event.keyCode === 229
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+        document.getElementById('comment-form')?.requestSubmit();
+    });
     const characterCount = document.getElementById('comment-character-count');
     const updateCharacterCount = () => {
         if (commentInput && characterCount) {
