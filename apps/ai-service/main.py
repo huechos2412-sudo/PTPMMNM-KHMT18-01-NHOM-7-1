@@ -46,6 +46,7 @@ VIETNAMESE_PROFANITY_PATTERNS = tuple(
         r"(?<!\w)đ[\W_]*ị[\W_]*t(?!\w)",
         r"(?<!\w)đ[\W_]*ụ(?!\w)",
         r"(?<!\w)đ[\W_]*é[\W_]*o(?!\w)",
+        r"(?<!\w)đ[\W_]*e[\W_]*o(?!\w)",
         r"(?<!\w)đ[\W_]*m{1,2}(?!\w)",
         r"(?<!\w)d[\W_]*m{1,2}(?!\w)",
         r"(?<!\w)v[\W_]*c[\W_]*l(?!\w)",
@@ -54,6 +55,25 @@ VIETNAMESE_PROFANITY_PATTERNS = tuple(
         r"(?<!\w)bu[\W_]*ồ[\W_]*i(?!\w)",
         r"(?<!\w)kh[\W_]*ố[\W_]*n(?!\w)",
         r"(?<!\w)ó[\W_]*c[\W_]+ch[\W_]*ó(?!\w)",
+        r"(?<!\w)c[\W_]*h[\W_]*ó(?!\w)",
+        r"(?<!\w)m[\W_]*ất[\W_]*d[\W_]*ạ[\W_]*y(?!\w)",
+        r"(?<!\w)v[\W_]*ô[\W_]*d[\W_]*ụ[\W_]*ng(?!\w)",
+        r"(?<!\w)ch[\W_]*ả[\W_]*y(?!\w)",
+    )
+)
+
+VIETNAMESE_INDIRECT_ATTACK_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\b(?:me|bo|ba|cha|ong|ba)\s+(?:may|ban|no)\b.{0,120}\b(?:that\s+vong|xau\s+ho|tiec\s+(?:rang)?|nuoi)\b",
+        r"\b(?:me|bo|ba|cha)\s+(?:may|ban)\b.{0,100}\b(?:sinh\s+(?:ra|du)|de\s+ra)\b",
+        r"\b(?:con|dua|thang|do)\s+(?:ngu|dien|khon|oc\s+cho|vo\s+dung|mat\s+day)\b",
+        r"\b(?:ngu|dien|khon|oc\s+cho|vo\s+dung|mat\s+day)\s+(?:may|ban|no|thang|con)\b",
+        r"\b(?:cam|ngung|boc)\s+(?:mom|mieng|miep)\b",
+        r"\b(?:xeo|chui|cut)\s+(?:di|ra|vao)\b",
+        r"\b(?:xin|ban)\s+(?:hay)?\s*(?:di|bien)\s+(?:di|thoi)\b",
+        r"\b(?:la)\s+(?:mot)?\s*(?:con|dua)\s+(?:ngu|dien|khon|cho)\b",
+        r"\b(?:noi)\s+(?:lo|lac)\b.{0,30}\b(?:ngu|dien|khon)\b",
     )
 )
 
@@ -106,11 +126,22 @@ def fold_vietnamese(text: str) -> str:
 
 def vietnamese_abuse_score(text: str) -> tuple[float, Optional[str]]:
     folded = fold_vietnamese(text)
+    compact = re.sub(r"[^a-z0-9]+", "", folded)
+
     if re.search(r"(?<!\w)n[\W_]*g[\W_]*u+(?!\w)", text, re.IGNORECASE):
         return 1.0, "Ngôn từ xúc phạm trực tiếp."
 
+    if re.search(r"\b(?:n\s*[g]\s*u|n\s*g\s*u)\b", text, re.IGNORECASE):
+        return 1.0, "Ngôn từ xúc phạm trực tiếp."
+
+    if compact in {"ngu", "deo", "dit", "ditme", "duc", "dm", "vcl", "cacc", "occho", "matday"}:
+        return 1.0, "Ngôn từ tục tĩu hoặc xúc phạm."
+
     if any(pattern.search(text) for pattern in VIETNAMESE_PROFANITY_PATTERNS):
         return 1.0, "Ngôn từ tục tĩu hoặc xúc phạm."
+
+    if any(pattern.search(folded) for pattern in VIETNAMESE_INDIRECT_ATTACK_PATTERNS):
+        return 1.0, "Công kích cá nhân hoặc ngụ ý xúc phạm."
 
     family_attack_patterns = (
         r"\bme ban\b.{0,100}\bthat vong\b.{0,100}\bsinh ra ban\b",

@@ -72,6 +72,36 @@
       "category": "normal",
       "label": "normal",
       "text": "Mình nghĩ bạn đang nhầm về luật chơi."
+    },
+    {
+      "id": "vi-direct-live-profanity",
+      "category": "profanity",
+      "label": "toxic",
+      "text": "live làm đéo gì"
+    },
+    {
+      "id": "vi-separated-letter-insult-spaces",
+      "category": "insult",
+      "label": "toxic",
+      "text": "n g u"
+    },
+    {
+      "id": "vi-indirect-useless-insult",
+      "category": "personal_attack",
+      "label": "toxic",
+      "text": "thằng vô dụng"
+    },
+    {
+      "id": "vi-silence-insult",
+      "category": "insult",
+      "label": "toxic",
+      "text": "câm mồm đi"
+    },
+    {
+      "id": "vi-indirect-family-taunt",
+      "category": "personal_attack",
+      "label": "toxic",
+      "text": "bố mày phải hối hận vì nuôi ra thằng như mày"
     }
   ]
 }

@@ -97,6 +97,11 @@ class LocalModerationTests(TestCase):
             "n.g.u",
             "đồ khốn",
             "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
+            "live làm đéo gì",
+            "n g u",
+            "thằng vô dụng",
+            "câm mồm đi",
+            "bố mày phải hối hận vì nuôi ra thằng như mày",
         )
         for text in examples:
             with self.subTest(text=text):
