@@ -396,6 +396,41 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
+    public function test_repeated_ai_spam_comments_automatically_block_the_viewer_from_the_channel(): void
+    {
+        $this->fakeModerationService();
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        for ($index = 1; $index <= 3; $index++) {
+            $this->actingAs($viewer)
+                ->withHeader('Idempotency-Key', 'automatic-block-'.$index)
+                ->postJson(route('streams.comments.store', $stream), [
+                    'body' => 'free money click here',
+                ])
+                ->assertCreated();
+        }
+
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+        ]);
+        $this->assertDatabaseMissing('channel_subscriptions', [
+            'streamer_id' => $streamer->id,
+            'subscriber_id' => $viewer->id,
+        ]);
+
+        $this->actingAs($viewer)
+            ->getJson(route('streams.comments.poll', $stream))
+            ->assertForbidden()
+            ->assertJsonPath('message', 'Bạn đã bị chặn khỏi kênh này.');
+        $this->withHeader('Idempotency-Key', 'after-auto-block')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Hello'])
+            ->assertForbidden();
+    }
+
     public function test_obvious_spam_is_held_by_ai_then_hidden_by_moderator_with_both_audit_logs(): void
     {
         $this->fakeModerationService();

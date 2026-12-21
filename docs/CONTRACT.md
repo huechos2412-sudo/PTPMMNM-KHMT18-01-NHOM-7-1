@@ -168,3 +168,9 @@ The authenticated moderation queue is `/moderation`. Filters are
 filters. Approve, hide, and restore actions append `moderation_logs` records,
 including the previous and new statuses and reasons. Admin-only statistics
 are available at `/admin/statistics`.
+
+An authenticated viewer who accumulates 3 AI-flagged comments on a channel
+whose scores meet that channel's moderation threshold is blocked permanently
+from that channel. The block removes the channel subscription and is recorded
+as an `auto_block` moderation log for the triggering comment. Owners or admins
+can still remove the block from the channel block list.

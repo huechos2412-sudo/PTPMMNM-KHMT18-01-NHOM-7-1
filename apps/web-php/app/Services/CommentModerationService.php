@@ -14,6 +14,8 @@ use Throwable;
 
 class CommentModerationService
 {
+    private const AUTO_BLOCK_SPAM_COUNT = 3;
+
     public function moderate(
         Comment $comment,
         Stream $stream,
@@ -73,6 +75,70 @@ class CommentModerationService
             action: 'ai_moderate',
             reason: $this->decisionReason($decision),
         );
+
+        if (
+            $authorId !== null
+            && $decision->spamScore >= (float) $stream->spam_threshold
+        ) {
+            $this->applyAutomaticChannelBlock($comment, $stream, $authorId);
+        }
+    }
+
+    private function applyAutomaticChannelBlock(
+        Comment $comment,
+        Stream $stream,
+        int $authorId,
+    ): void {
+        $owner = $stream->owner()->first();
+        if (! $owner || $owner->id === $authorId || $owner->hasRole('admin')) {
+            return;
+        }
+
+        $spamCommentCount = Comment::query()
+            ->where('user_id', $authorId)
+            ->whereIn('stream_id', function ($query) use ($owner): void {
+                $query->select('id')
+                    ->from('streams')
+                    ->where('owner_id', $owner->id);
+            })
+            ->where('spam_score', '>=', (float) $stream->spam_threshold)
+            ->count();
+
+        if ($spamCommentCount < self::AUTO_BLOCK_SPAM_COUNT) {
+            return;
+        }
+
+        $alreadyBlocked = DB::table('channel_blocks')
+            ->where('streamer_id', $owner->id)
+            ->where('blocked_user_id', $authorId)
+            ->exists();
+        if ($alreadyBlocked) {
+            return;
+        }
+
+        DB::transaction(function () use ($owner, $authorId, $comment): void {
+            DB::table('channel_blocks')->insertOrIgnore([
+                'streamer_id' => $owner->id,
+                'blocked_user_id' => $authorId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('channel_subscriptions')
+                ->where('streamer_id', $owner->id)
+                ->where('subscriber_id', $authorId)
+                ->delete();
+
+            ModerationLog::create([
+                'comment_id' => $comment->id,
+                'actor_id' => null,
+                'actor_role' => 'system',
+                'action' => 'auto_block',
+                'old_status' => $comment->status,
+                'new_status' => $comment->status,
+                'old_reason' => null,
+                'new_reason' => 'Tự động chặn người dùng sau 3 bình luận vi phạm.',
+            ]);
+        });
     }
 
     private function fallbackReason(Throwable $exception): string
