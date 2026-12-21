@@ -9,7 +9,7 @@ class ModerationHistoryController extends Controller
 {
     public function show(Comment $comment): JsonResponse
     {
-        $this->authorize('moderate', $comment);
+        $this->authorize('viewHistory', $comment);
 
         $logs = $comment->moderationLogs()
             ->with('actor:id,name')

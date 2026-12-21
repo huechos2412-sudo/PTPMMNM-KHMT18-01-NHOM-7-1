@@ -4,6 +4,61 @@
     const mobileMenuButton = document.querySelector('.mobile-menu-toggle');
     const mobileNav = document.querySelector('.mobile-nav');
 
+    document.querySelector('.sidebar-toggle')?.addEventListener('click', () => {
+        if (window.innerWidth <= 760) {
+            document.querySelector('.yt-sidebar')?.classList.toggle('mobile-open');
+            return;
+        }
+        document.body.classList.toggle('sidebar-mini');
+    });
+    document.querySelector('.create-button')?.addEventListener('click', (event) => {
+        const menu = event.currentTarget.nextElementSibling;
+        if (!menu) return;
+        menu.hidden = !menu.hidden;
+        event.currentTarget.setAttribute('aria-expanded', String(!menu.hidden));
+    });
+    document.querySelectorAll('.filter-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+            document.querySelectorAll('.filter-chip').forEach((item) => item.classList.remove('active'));
+            chip.classList.add('active');
+            const filter = chip.dataset.filter;
+            document.querySelectorAll('.youtube-stream-card').forEach((card) => {
+                card.hidden = filter !== 'Tất cả'
+                    && !(filter === 'Đang trực tiếp' && card.dataset.live === '1')
+                    && !(filter === 'Sắp diễn ra' && card.dataset.live !== '1')
+                    && card.dataset.category !== filter;
+            });
+        });
+    });
+    document.querySelectorAll('[data-threshold-output]').forEach((output) => {
+        const slider = output.closest('.studio-threshold')?.querySelector('[name="spam_threshold"]');
+        slider?.addEventListener('input', () => { output.textContent = Number(slider.value).toFixed(2); });
+    });
+    document.querySelectorAll('[data-live-studio]').forEach((form) => {
+        const preview = form.querySelector('[data-preview]');
+        const fileInput = form.querySelector('[name="media_file"]');
+        const urlInput = form.querySelector('[name="media_url"]');
+        const replacePreview = (source) => {
+            const type = form.querySelector('[name="media_type"]:checked')?.value || 'image';
+            const existingStatus = preview.querySelector('.studio-preview-status');
+            preview.innerHTML = type === 'video'
+                ? `<video src="${source}" muted loop autoplay></video>`
+                : `<img src="${source}" alt="Xem trước livestream">`;
+            if (existingStatus) preview.append(existingStatus);
+        };
+        fileInput?.addEventListener('change', () => {
+            const file = fileInput.files?.[0];
+            if (file) replacePreview(URL.createObjectURL(file));
+        });
+        urlInput?.addEventListener('change', () => { if (urlInput.value) replacePreview(urlInput.value); });
+        form.querySelectorAll('[data-sample]').forEach((button) => button.addEventListener('click', () => {
+            const imageRadio = form.querySelector('[name="media_type"][value="image"]');
+            if (imageRadio) imageRadio.checked = true;
+            if (urlInput) urlInput.value = button.dataset.sample;
+            replacePreview(button.dataset.sample);
+        }));
+    });
+
     try {
         const savedTheme = localStorage.getItem('liveguard-theme');
         if (savedTheme === 'light' || savedTheme === 'dark') body.dataset.theme = savedTheme;
@@ -30,10 +85,45 @@
     document.querySelectorAll('[data-threshold-control]').forEach((form) => {
         const slider = form.querySelector('[name="spam_threshold"]');
         const value = document.querySelector('[data-threshold-value]');
+        const feedback = document.getElementById('threshold-feedback');
         if (!slider || !value) return;
 
         slider.addEventListener('input', () => {
             value.textContent = Number(slider.value).toFixed(2);
+        });
+
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const button = form.querySelector('button[type="submit"]');
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const submittedValue = Number(slider.value).toFixed(2);
+            const formData = new FormData(form);
+            button.disabled = true;
+            slider.disabled = true;
+            if (feedback) feedback.textContent = 'Đang lưu ngưỡng…';
+
+            try {
+                const response = await fetch(form.action, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-CSRF-TOKEN': csrf,
+                    },
+                    body: formData,
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.message || 'Không thể lưu ngưỡng.');
+
+                slider.value = Number(data.spam_threshold ?? submittedValue).toFixed(2);
+                value.textContent = slider.value;
+                if (feedback) feedback.textContent = `Đã lưu ngưỡng ${slider.value}.`;
+            } catch (error) {
+                if (feedback) feedback.textContent = error.message || 'Không thể lưu ngưỡng.';
+            } finally {
+                button.disabled = false;
+                slider.disabled = false;
+            }
         });
     });
 

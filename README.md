@@ -11,6 +11,7 @@
 - [Yêu cầu môi trường](#yêu-cầu-môi-trường)
 - [Cài đặt](#cài-đặt)
 - [Chạy ứng dụng](#chạy-ứng-dụng)
+- [Chạy nhiều thiết bị trong LAN](#chạy-nhiều-thiết-bị-trong-lan)
 - [Tài khoản và kiểm tra nhanh](#tài-khoản-và-kiểm-tra-nhanh)
 - [Kiểm thử và smoke E2E](#kiểm-thử-và-smoke-e2e)
 - [Troubleshooting](#troubleshooting)
@@ -64,6 +65,7 @@ FastAPI dùng rule nhanh cho tín hiệu spam rõ ràng (ví dụ nhiều liên 
 - PostgreSQL trên Neon/Supabase hoặc PostgreSQL tương thích. Khi dùng cloud PostgreSQL, bật SSL với `DB_SSLMODE=require`.
 - Python và pip để chạy FastAPI.
 - Node.js và npm nếu cần cài/build assets qua Vite.
+- HLS.js được đóng gói bằng npm/Vite để hỗ trợ HLS trên Chromium; Safari dùng native HLS khi trình duyệt hỗ trợ.
 - PowerShell trên các lệnh ví dụ dưới đây.
 
 ## Cài đặt
@@ -184,6 +186,16 @@ AI_SERVICE_TIMEOUT=3
 ```
 
 Sau đó chạy `php artisan config:clear`. Nếu hai service ở hai máy/containers khác nhau, thay `127.0.0.1` bằng địa chỉ mà Laravel truy cập được.
+
+## Chạy nhiều thiết bị trong LAN
+
+Để nhiều trình duyệt cùng vào một phòng và chia sẻ live chat, chạy **một**
+Laravel server trên host có kết nối tới nhánh Neon dev/test; các máy còn lại
+chỉ mở trình duyệt tới cùng `http://<LAN_IP>:8000`. Không chạy SQLite riêng
+trên từng client. Xem [hướng dẫn nhiều thiết bị](docs/MULTI_DEVICE_SETUP.md)
+để cấu hình `APP_URL`/session, lệnh listen `0.0.0.0`, firewall Private,
+HTTPS tunnel và checklist kiểm tra hai máy. Polling cursor làm mới mỗi 4 giây;
+khi đang đọc tin cũ, chat không tự cuộn và có nút “Tin nhắn mới bên dưới”.
 
 ## Tài khoản và kiểm tra nhanh
 

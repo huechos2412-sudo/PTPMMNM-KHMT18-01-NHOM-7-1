@@ -9,116 +9,104 @@
     @stack('head')
 </head>
 <body data-theme="dark">
-    <header class="topbar">
-        <a class="brand" href="{{ route('streams.index') }}" aria-label="LiveGuard, trang livestream">
-            <span class="brand-mark" aria-hidden="true">
-                <svg viewBox="0 0 32 32" fill="none">
-                    <rect x="2" y="5" width="28" height="22" rx="8" fill="currentColor"/>
-                    <path d="m13 11 8 5-8 5V11Z" fill="var(--brand-play)"/>
-                </svg>
-            </span>
-            <span>LiveGuard</span>
-        </a>
-
-        <form class="top-search" method="GET" action="{{ route('streams.index') }}" role="search">
-            <label class="sr-only" for="global-search">Tìm livestream hoặc bình luận</label>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg>
-            <input id="global-search" type="search" name="q" value="{{ request('q') }}" placeholder="Tìm livestream hoặc bình luận...">
-            <button type="submit">Tìm</button>
+    <header class="yt-header">
+        <div class="yt-header-left">
+            <button class="icon-button sidebar-toggle" type="button" aria-label="Thu gọn hoặc mở rộng thanh bên" aria-expanded="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+            </button>
+            <a class="yt-brand" href="{{ route('streams.index') }}" aria-label="LiveGuard">
+                <span class="yt-brand-mark" aria-hidden="true"><span></span></span>
+                <span>LiveGuard</span>
+            </a>
+        </div>
+        <form class="yt-search" method="GET" action="{{ route('streams.index') }}" role="search">
+            <label class="sr-only" for="global-search">Tìm kiếm livestream</label>
+            <input id="global-search" type="search" name="q" value="{{ request('q') }}" placeholder="Tìm kiếm">
+            <button type="submit" aria-label="Tìm kiếm">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg>
+            </button>
         </form>
-
-        <nav class="desktop-nav" aria-label="Điều hướng chính">
-            <a href="{{ route('streams.index') }}">Livestream</a>
-            @auth
-                @if (auth()->user()->hasRole('moderator', 'admin'))
-                    <a href="{{ route('moderation.index') }}">Kiểm duyệt</a>
-                @endif
-                @if (auth()->user()->hasRole('streamer', 'admin'))
-                    <a href="{{ route('streams.create') }}">Tạo phòng</a>
-                @endif
-                @if (auth()->user()->hasRole('admin'))
-                    <a href="{{ route('admin.statistics') }}">Thống kê</a>
-                @endif
-            @endauth
-        </nav>
-
-        <div class="topbar-actions">
-            <div class="connection-badges" aria-label="Trạng thái dịch vụ">
-                @if (request()->routeIs('streams.show') && isset($stream))
-                    <span class="connection-badge {{ $stream->is_live ? 'is-live' : '' }}" id="global-live-connection"
-                        data-state="{{ $stream->is_live ? 'connected' : 'disconnected' }}" aria-label="Trạng thái livestream">
-                        <span class="status-dot"></span><span id="global-live-connection-label">{{ $stream->is_live ? 'ĐANG LIVE' : 'OFFLINE' }}</span>
-                    </span>
-                @endif
-                <span class="connection-badge ai-badge" id="ai-health-status" aria-label="Trạng thái dịch vụ AI"
-                    data-health-url="{{ route('moderation.health') }}" data-state="checking">
-                    <span class="status-dot"></span><span id="ai-health-label">AI · Kiểm tra</span>
-                </span>
+        <div class="yt-header-right">
+            <span class="ai-status" id="ai-health-status" data-health-url="{{ route('moderation.health') }}" data-state="checking">
+                <span class="status-dot"></span><span id="ai-health-label">AI · Online</span>
+            </span>
+            <div class="create-menu">
+                @auth
+                    <button class="create-button" type="button" aria-expanded="false">+ Tạo</button>
+                    <div class="create-dropdown" hidden>
+                        <a href="{{ route('streams.create') }}"><strong>Phát trực tiếp</strong><span>Tạo &amp; chuẩn bị livestream</span></a>
+                    </div>
+                @else
+                    <a class="create-button" href="{{ route('login') }}">+ Tạo</a>
+                @endauth
             </div>
-            <button class="icon-button theme-toggle" type="button" aria-label="Chuyển giao diện sáng/tối" title="Chuyển giao diện sáng/tối">
+            <button class="icon-button theme-toggle" type="button" aria-label="Chuyển giao diện">
                 <svg class="moon-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.1A8.4 8.4 0 0 1 8.9 3.8 8.5 8.5 0 1 0 20.2 15.1Z"/></svg>
                 <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
             </button>
-            @auth
-                <div class="user-menu" aria-label="Tài khoản hiện tại">
-                    <span class="avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
-                    <span class="user-menu-copy">
-                        <strong>{{ auth()->user()->name }}</strong>
-                        <span>{{ auth()->user()->role }}</span>
-                    </span>
-                </div>
-            @else
-                <a class="button button-quiet top-login" href="{{ route('login') }}">Đăng nhập</a>
-            @endauth
-            <button class="mobile-menu-toggle icon-button" type="button" aria-label="Mở điều hướng" aria-expanded="false">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            <button class="icon-button notification-button" type="button" aria-label="Thông báo">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
             </button>
+            @auth
+                <span class="header-avatar" title="{{ auth()->user()->name }}">{{ mb_substr(auth()->user()->name, 0, 1) }}</span>
+            @else
+                <a class="login-button" href="{{ route('login') }}">Đăng nhập</a>
+            @endauth
         </div>
     </header>
 
-    <div class="mobile-nav" hidden>
-        <a href="{{ route('streams.index') }}">Livestream</a>
-        @auth
-            @if (auth()->user()->hasRole('streamer', 'admin'))
-                <a href="{{ route('streams.create') }}">Tạo phòng</a>
-            @endif
-            @if (auth()->user()->hasRole('moderator', 'admin'))
-                <a href="{{ route('moderation.index') }}">Kiểm duyệt</a>
-            @endif
-            @if (auth()->user()->hasRole('admin'))
-                <a href="{{ route('admin.statistics') }}">Thống kê</a>
-            @endif
-            <form method="POST" action="{{ route('logout') }}">
-                @csrf
-                <button class="link-button" type="submit">Đăng xuất</button>
-            </form>
-            <form method="POST" action="{{ route('logout') }}">
-                @csrf
-                <button class="link-button" type="submit">Đăng xuất</button>
-            </form>
-        @else
-            <a href="{{ route('register') }}">Đăng ký</a>
-        @endauth
-    </div>
+    <aside class="yt-sidebar" aria-label="Điều hướng">
+        <nav class="sidebar-nav">
+            <a class="{{ request()->routeIs('streams.index') ? 'active' : '' }}" href="{{ route('streams.index') }}">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z"/></svg><span>Trang chủ</span>
+            </a>
+            <a href="{{ route('streams.index') }}?live=1">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3Z"/></svg><span>Đang trực tiếp</span>
+            </a>
+            <div class="sidebar-divider"></div>
+            <p class="sidebar-heading">Kênh đăng ký</p>
+            @foreach (($sidebarStreams ?? collect())->take(6) as $stream)
+                <a class="sidebar-channel" href="{{ route('streams.show', $stream) }}" title="{{ $stream->owner->name }}">
+                    <span class="channel-avatar-mini">{{ mb_substr($stream->owner->name, 0, 1) }}</span>
+                    <span>{{ $stream->owner->name }}</span>
+                    @if ($stream->is_live)<i class="live-dot" title="Đang live"></i>@endif
+                </a>
+            @endforeach
+            <div class="sidebar-divider"></div>
+            <p class="sidebar-heading">Bạn</p>
+            @auth
+                <a href="{{ route('streams.index') }}?mine=1">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/></svg><span>Kênh của bạn</span>
+                </a>
+                <a href="{{ route('streams.index') }}?mine=1">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg><span>Phòng đã tạo</span>
+                </a>
+                @if (auth()->user()->hasRole('moderator', 'admin'))
+                    <a href="{{ route('moderation.index') }}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6Z"/><path d="m9 12 2 2 4-5"/></svg><span>Cài đặt kiểm duyệt</span>
+                    </a>
+                @endif
+            @else
+                <a href="{{ route('login') }}"><span>Đăng nhập để xem kênh của bạn</span></a>
+            @endauth
+        </nav>
+    </aside>
 
-    <main class="site-main">
+    <main class="yt-main">
         @if (session('status'))
             <div class="toast toast-success" role="status">{{ session('status') }}</div>
         @endif
         @if ($errors->any())
             <div class="toast toast-error" role="alert">
                 <strong>Chưa thể hoàn tất thao tác</strong>
-                <ul>
-                    @foreach ($errors->all() as $error)
-                        <li>{{ $error }}</li>
-                    @endforeach
-                </ul>
+                <ul>@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
             </div>
         @endif
         @yield('content')
     </main>
     @stack('overlays')
     <script src="{{ asset('js/app-ui.js') }}" defer></script>
+    @vite('resources/js/app.js')
     @stack('scripts')
 </body>
 </html>

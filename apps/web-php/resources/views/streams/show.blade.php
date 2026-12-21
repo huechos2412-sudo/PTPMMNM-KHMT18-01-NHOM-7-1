@@ -4,8 +4,10 @@
 
 @section('content')
     @php
-        $isHls = str_ends_with(strtolower(parse_url($stream->stream_source_url, PHP_URL_PATH) ?? ''), '.m3u8');
-        $isModerator = auth()->user()?->hasRole('moderator', 'admin') ?? false;
+        $sourceUrl = $stream->media_url ?: $stream->stream_source_url;
+        $isImage = ($stream->media_type ?? 'video') === 'image';
+        $isHls = ! $isImage && str_ends_with(strtolower(parse_url($sourceUrl, PHP_URL_PATH) ?? ''), '.m3u8');
+        $displaySource = str_starts_with($sourceUrl ?? '', '/') ? asset(ltrim($sourceUrl, '/')) : $sourceUrl;
         $statusLabels = [
             'published' => 'Đã duyệt',
             'pending_review' => 'Chờ duyệt',
@@ -19,14 +21,26 @@
         data-store-url="{{ route('streams.comments.store', $stream) }}"
         data-after-id="{{ $cursor }}"
         data-moderation-cursor="{{ $moderationCursor }}"
-        data-can-moderate="{{ $isModerator ? 'true' : 'false' }}"
+        data-can-moderate="{{ $canModerate ? 'true' : 'false' }}"
+        data-can-inspect="{{ $canInspectModeration ? 'true' : 'false' }}"
+        data-streamer-id="{{ $stream->owner_id }}"
         data-moderation-base="{{ url('/moderation/comments') }}">
         <div class="watch-column">
             <section class="watch-player" aria-label="Trình phát livestream">
-                <video class="video-player" controls playsinline preload="metadata">
-                    <source src="{{ $stream->stream_source_url }}" type="{{ $isHls ? 'application/vnd.apple.mpegurl' : 'video/mp4' }}">
-                    Trình duyệt không hỗ trợ phát video.
-                </video>
+                @if ($isImage)
+                    <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
+                @else
+                    <video class="video-player" controls playsinline preload="metadata"
+                        @if ($isHls) data-hls-url="{{ $sourceUrl }}" @endif>
+                        @unless ($isHls)
+                            <source src="{{ $displaySource }}" type="video/mp4">
+                        @endunless
+                        Trình phát không hỗ trợ video.
+                    </video>
+                @endif
+                @if ($isHls)
+                    <p class="player-status" data-player-status role="status">Đang khởi tạo trình phát HLS…</p>
+                @endif
             </section>
 
             <section class="player-meta">
@@ -34,19 +48,22 @@
                     <div class="stream-title-row">
                         <h1>{{ $stream->title }}</h1>
                         <span class="live-pill {{ $stream->is_live ? 'is-live' : '' }}">
-                            {{ $stream->is_live ? 'LIVE' : 'OFFLINE' }}
+                            {{ $stream->is_live ? 'TRỰC TIẾP' : 'ĐÃ KẾT THÚC' }}
                         </span>
                     </div>
                     <div class="channel-line">
                         <span class="channel-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
                         <strong>{{ $stream->owner->name }}</strong>
                         <span aria-hidden="true">·</span>
-                        <span class="viewer-count">Lượt xem —</span>
+                        <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : 'Phòng đã kết thúc' }}</span>
                         <span aria-hidden="true">·</span>
                         <span>{{ $isHls ? 'HLS' : 'Video mẫu' }}</span>
                     </div>
                     @if ($stream->description)
-                        <p class="muted" style="line-height:1.55; margin:12px 0 0">{{ $stream->description }}</p>
+                        <details class="stream-description">
+                            <summary>Hiện thêm</summary>
+                            <p>{{ $stream->description }}</p>
+                        </details>
                     @endif
                 </div>
                 @auth
@@ -81,7 +98,7 @@
                                 <span>Chặt chẽ hơn · 0.00</span>
                                 <span>Ít chặt chẽ · 1.00</span>
                             </div>
-                            <p class="threshold-hint">Ngưỡng thấp hơn sẽ đưa nhiều bình luận vào hàng chờ hơn.</p>
+                            <p class="threshold-hint" id="threshold-feedback" role="status">Ngưỡng thấp hơn sẽ đưa nhiều bình luận vào hàng chờ hơn.</p>
                             <button type="submit">Lưu ngưỡng</button>
                         </form>
                     </section>
@@ -90,7 +107,7 @@
 
             <nav class="watch-tabs" role="tablist" aria-label="Nội dung phòng livestream" data-watch-tabs>
                 <button class="watch-tab" type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">Tổng quan</button>
-                @if ($isModerator)
+                @if ($canInspectModeration)
                     <button class="watch-tab" type="button" role="tab" id="tab-queue" aria-controls="panel-queue" aria-selected="false" data-tab="queue">
                         Hàng chờ <span class="tab-count">{{ $moderationQueue->count() ?: '' }}</span>
                     </button>
@@ -103,7 +120,7 @@
                 <p>Nguồn phát: {{ $isHls ? 'HLS' : 'MP4' }} · Bình luận tự cập nhật sau mỗi 4 giây.</p>
             </section>
 
-            @if ($isModerator)
+            @if ($canInspectModeration)
                 <section class="watch-tab-panel moderation-panel" role="tabpanel" id="panel-queue" aria-labelledby="tab-queue" data-panel="queue" hidden>
                     <div class="moderation-panel-heading">
                         <div>
@@ -123,6 +140,7 @@
                                     @if ($comment->spam_score !== null) · Spam score {{ number_format($comment->spam_score, 2) }} @endif
                                 </span>
                             </div>
+                            @if ($canModerate)
                             <div class="moderation-actions">
                                 @php
                                     $actions = $comment->status === 'hidden'
@@ -138,6 +156,9 @@
                                 @endforeach
                                 <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', $comment) }}">Xem log</button>
                             </div>
+                            @else
+                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', $comment) }}">Xem log</button>
+                            @endif
                         </article>
                     @empty
                         <p class="empty-state">Không có bình luận trong hàng chờ.</p>
@@ -157,7 +178,7 @@
                                 <span class="muted">
                                     {{ $log->old_status ?? '—' }} → {{ $log->new_status ?? '—' }} ·
                                     {{ $log->created_at?->format('d/m/Y H:i') }}
-                                    @if ($log->new_reason) · {{ $log->new_reason }} @endif
+                                    · {{ $log->new_reason ?: ($log->old_reason ?: 'Không có lý do được ghi trong nhật ký này.') }}
                                 </span>
                             </div>
                             @if ($log->comment)
@@ -174,13 +195,19 @@
         <section class="chat-panel" id="chat" aria-label="Live chat">
             <header class="chat-heading">
                 <div>
-                    <h2>Live chat</h2>
-                    <p class="muted">Bình luận mới · làm mới 4 giây</p>
+                    <h2>Trò chuyện trực tiếp</h2>
+                    <p class="muted">Tin nhắn mới · cập nhật mỗi 4 giây</p>
                 </div>
                 <div class="chat-heading-right">
                     <span class="connection-badge is-live" id="live-connection" data-state="{{ $stream->is_live ? 'connecting' : 'disconnected' }}">
                         <span class="status-dot"></span><span id="live-connection-label">Kết nối</span>
                     </span>
+                    @if ($canInspectModeration)
+                        <button class="quick-action" type="button" data-tab-trigger="queue" aria-label="Mở hàng chờ kiểm duyệt">Kiểm duyệt</button>
+                    @endif
+                    @can('update', $stream)
+                        <a class="quick-action" href="#spam-threshold-heading">Ngưỡng</a>
+                    @endcan
                 </div>
             </header>
             <div class="chat-tools">
@@ -193,7 +220,7 @@
                     <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">Tất cả</button>
                     <button class="filter-chip" type="button" data-filter="pending_review" aria-pressed="false">Chờ duyệt</button>
                     <button class="filter-chip" type="button" data-filter="published" aria-pressed="false">Đã duyệt</button>
-                    @if ($isModerator)
+                    @if ($canInspectModeration)
                         <button class="filter-chip" type="button" data-filter="hidden" aria-pressed="false">Đã ẩn</button>
                     @endif
                 </div>
@@ -201,17 +228,31 @@
 
             <div class="comment-list" id="comment-list" aria-live="polite" aria-relevant="additions text">
                 @forelse ($comments as $comment)
+                    @php
+                        $commentAuthor = $comment->status === 'pending_review' && ! $canInspectModeration
+                            ? 'Bạn'
+                            : ($comment->user?->name ?? $comment->external_author_name ?? 'Khách');
+                        $authorBadge = $comment->user?->hasRole('admin')
+                            ? 'Admin'
+                            : ($comment->user?->hasRole('moderator')
+                                ? 'Moderator'
+                                : ($comment->user?->id === $stream->owner_id ? 'Chủ kênh' : null));
+                    @endphp
                     <article class="comment {{ $comment->status === 'pending_review' ? 'pending-comment' : '' }}"
                         data-comment-id="{{ $comment->id }}" data-status="{{ $comment->status }}">
                         <div class="comment-head">
-                            <strong class="comment-author">{{ $comment->status === 'pending_review' ? 'Bình luận của bạn' : ($comment->user?->name ?? $comment->external_author_name ?? 'Khách') }}</strong>
-                            @if ($isModerator)
+                            <span class="comment-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($commentAuthor, 0, 1)) }}</span>
+                            <strong class="comment-author">{{ $commentAuthor }}</strong>
+                            @if ($authorBadge)
+                                <span class="author-badge">{{ $authorBadge }}</span>
+                            @endif
+                            @if ($canInspectModeration)
                                 <span class="status-chip" data-status="{{ $comment->status }}">{{ $statusLabels[$comment->status] ?? $comment->status }}</span>
                             @endif
                         </div>
-                        <p>{{ $comment->status === 'pending_review' ? 'Đang chờ kiểm duyệt' : $comment->body }}</p>
+                        <p>{{ $comment->status === 'pending_review' && ! $canInspectModeration ? 'Đang chờ kiểm duyệt' : $comment->body }}</p>
                         <time datetime="{{ $comment->created_at->toIso8601String() }}">{{ $comment->created_at->format('H:i') }}</time>
-                        @if ($isModerator)
+                        @if ($canModerate)
                             <div class="moderation-quick-actions">
                                 @if ($comment->status === 'pending_review')
                                     @foreach (['approve' => 'Duyệt', 'hide' => 'Ẩn'] as $action => $label)
@@ -236,15 +277,24 @@
                     <p class="empty-chat" id="empty-chat">Chưa có bình luận. Hãy bắt đầu cuộc trò chuyện.</p>
                 @endforelse
             </div>
+            <button class="new-messages-button" id="new-messages-button" type="button" hidden>
+                Tin nhắn mới bên dưới
+            </button>
 
             @auth
                 <form id="comment-form" class="comment-form">
                     @csrf
-                    <label class="sr-only" for="comment-body">Nội dung bình luận</label>
-                    <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." required></textarea>
-                    <div class="comment-form-footer">
-                        <span id="comment-feedback" class="muted" role="status"></span>
-                        <button type="submit">Gửi</button>
+                    <div class="comment-compose">
+                        <span class="comment-avatar compose-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
+                        <div class="comment-compose-fields">
+                            <label class="sr-only" for="comment-body">Nội dung bình luận</label>
+                            <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." required></textarea>
+                            <div class="comment-form-footer">
+                                <span id="comment-feedback" class="muted" role="status"></span>
+                                <span class="character-count" id="comment-character-count">0/2000</span>
+                                <button type="submit">Gửi</button>
+                            </div>
+                        </div>
                     </div>
                     <details class="advanced-toggle">
                         <summary>Tùy chọn nâng cao · Idempotency-Key</summary>
@@ -263,7 +313,7 @@
 @endsection
 
 @push('overlays')
-    @if ($isModerator)
+    @if ($canInspectModeration)
         <div class="slide-over-backdrop" id="history-backdrop" aria-hidden="true" hidden></div>
         <aside class="slide-over" id="history-drawer" role="dialog" aria-modal="true"
             aria-labelledby="history-title" aria-hidden="true" inert tabindex="-1">

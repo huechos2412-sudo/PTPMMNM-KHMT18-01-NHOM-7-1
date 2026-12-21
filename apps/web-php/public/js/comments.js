@@ -4,6 +4,7 @@
     if (!app || !list) return;
 
     const canModerate = app.dataset.canModerate === 'true';
+    const canInspect = app.dataset.canInspect === 'true';
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     let afterId = Number(app.dataset.afterId || 0);
     let moderationCursor = Number(app.dataset.moderationCursor || 0);
@@ -13,6 +14,7 @@
     let activeFilter = 'all';
     let searchTerm = '';
     let autoScrollPaused = false;
+    let newMessageCount = 0;
     let lastFocusedElement = null;
 
     const statusLabels = {
@@ -69,20 +71,50 @@
         parent.append(button);
     }
 
+    function updateNewMessagesButton() {
+        const button = document.getElementById('new-messages-button');
+        if (!button) return;
+        button.textContent = newMessageCount > 1
+            ? `${newMessageCount} tin nhắn mới bên dưới`
+            : 'Tin nhắn mới bên dưới';
+        button.hidden = newMessageCount === 0;
+    }
+
+    function initials(name) {
+        return (name || 'K').trim().slice(0, 1).toLocaleUpperCase('vi');
+    }
+
+    function avatarColor(name) {
+        let hash = 0;
+        for (const character of name || '') hash = (hash * 31 + character.codePointAt(0)) | 0;
+        return `hsl(${Math.abs(hash) % 360} 42% 38%)`;
+    }
+
     function renderComment(comment) {
-        if (comment.status === 'hidden' && !canModerate) {
+        if (comment.status === 'hidden' && !canInspect) {
             findComment(comment.id)?.remove();
             updateVisibleComments();
             return;
         }
 
         const wasAtBottom = nearBottom();
+        const previousScrollTop = list.scrollTop;
+        const previousScrollHeight = list.scrollHeight;
         let element = findComment(comment.id);
+        const isNew = !element;
+        let insertedBefore = false;
         if (!element) {
             element = document.createElement('article');
             element.className = 'comment';
             element.dataset.commentId = String(comment.id);
-            list.append(element);
+            const nextComment = [...list.querySelectorAll('[data-comment-id]')]
+                .find((item) => Number(item.dataset.commentId) > Number(comment.id));
+            if (nextComment) {
+                insertedBefore = true;
+                list.insertBefore(element, nextComment);
+            } else {
+                list.append(element);
+            }
         }
 
         element.classList.toggle('pending-comment', comment.status === 'pending_review');
@@ -91,12 +123,25 @@
 
         const head = document.createElement('div');
         head.className = 'comment-head';
+        const authorName = comment.status === 'pending_review' && !canInspect
+            ? 'Bạn'
+            : (comment.author || 'Bạn');
+        const avatar = document.createElement('span');
+        avatar.className = 'comment-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.textContent = initials(authorName);
+        avatar.style.backgroundColor = avatarColor(authorName);
         const author = document.createElement('strong');
         author.className = 'comment-author';
-        author.textContent = comment.status === 'pending_review' && !canModerate
-            ? 'Bình luận của bạn'
-            : (comment.author || 'Bạn');
-        head.append(author);
+        author.textContent = authorName;
+        head.append(avatar, author);
+
+        if (comment.author_badge) {
+            const badge = document.createElement('span');
+            badge.className = `author-badge${comment.author_badge === 'Moderator' || comment.author_badge === 'Admin' ? ' is-moderator' : ''}`;
+            badge.textContent = comment.author_badge;
+            head.append(badge);
+        }
 
         if (canModerate) {
             const chip = document.createElement('span');
@@ -108,7 +153,7 @@
         element.append(head);
 
         const content = document.createElement('p');
-        content.textContent = comment.status === 'pending_review' && !canModerate
+        content.textContent = comment.status === 'pending_review' && !canInspect
             ? 'Đang chờ kiểm duyệt'
             : (comment.body || '');
         element.append(content);
@@ -138,7 +183,16 @@
 
         applyFilters();
         updateVisibleComments();
-        if (wasAtBottom && !autoScrollPaused) list.scrollTop = list.scrollHeight;
+        if (wasAtBottom && !autoScrollPaused) {
+            list.scrollTop = list.scrollHeight;
+            newMessageCount = 0;
+            updateNewMessagesButton();
+        } else if (isNew && insertedBefore) {
+            list.scrollTop = previousScrollTop + (list.scrollHeight - previousScrollHeight);
+        } else if (isNew && comment.status === 'published' && !element.hidden) {
+            newMessageCount += 1;
+            updateNewMessagesButton();
+        }
     }
 
     function updateVisibleComments() {
@@ -300,9 +354,27 @@
         scrollToggle.setAttribute('aria-pressed', String(autoScrollPaused));
         scrollToggle.textContent = autoScrollPaused ? 'Tiếp tục cuộn' : 'Tạm dừng cuộn';
         if (!autoScrollPaused) list.scrollTop = list.scrollHeight;
+        if (!autoScrollPaused) {
+            newMessageCount = 0;
+            updateNewMessagesButton();
+        }
+    });
+    document.getElementById('new-messages-button')?.addEventListener('click', () => {
+        autoScrollPaused = false;
+        if (scrollToggle) {
+            scrollToggle.setAttribute('aria-pressed', 'false');
+            scrollToggle.textContent = 'Tạm dừng cuộn';
+        }
+        list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+        newMessageCount = 0;
+        updateNewMessagesButton();
     });
     list.addEventListener('scroll', () => {
-        if (!autoScrollPaused && nearBottom()) {
+        if (nearBottom()) {
+            if (!autoScrollPaused) {
+                newMessageCount = 0;
+                updateNewMessagesButton();
+            }
             const newest = list.querySelector('[data-comment-id]:last-of-type');
             if (newest) newest.dataset.read = 'true';
         }
@@ -330,6 +402,9 @@
         tabs.addEventListener('click', (event) => {
             const tab = event.target.closest('[data-tab]');
             if (tab) activateTab(tab.dataset.tab);
+        });
+        document.querySelectorAll('[data-tab-trigger]').forEach((button) => {
+            button.addEventListener('click', () => activateTab(button.dataset.tabTrigger, true));
         });
         tabs.addEventListener('keydown', (event) => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -482,6 +557,15 @@
     });
 
     list.scrollTop = list.scrollHeight;
+    const commentInput = document.getElementById('comment-body');
+    const characterCount = document.getElementById('comment-character-count');
+    const updateCharacterCount = () => {
+        if (commentInput && characterCount) {
+            characterCount.textContent = `${commentInput.value.length}/${commentInput.maxLength}`;
+        }
+    };
+    commentInput?.addEventListener('input', updateCharacterCount);
+    updateCharacterCount();
     updateVisibleComments();
     poll();
     window.setInterval(poll, 4000);

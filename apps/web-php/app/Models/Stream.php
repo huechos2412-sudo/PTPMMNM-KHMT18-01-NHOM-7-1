@@ -15,6 +15,10 @@ class Stream extends Model
         'stream_source_url',
         'is_live',
         'spam_threshold',
+        'category',
+        'media_type',
+        'media_url',
+        'thumbnail_path',
     ];
 
     protected function casts(): array

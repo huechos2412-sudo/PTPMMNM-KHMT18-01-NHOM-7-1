@@ -437,11 +437,12 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('logs.0.display_reason', 'Không có lý do được ghi trong nhật ký này.');
     }
 
-    public function test_moderation_watch_controls_are_only_rendered_for_moderators_and_admins(): void
+    public function test_stream_owner_can_inspect_moderation_but_only_moderators_can_act(): void
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
         $moderator = User::factory()->create(['role' => 'moderator']);
+        $otherStreamer = User::factory()->create(['role' => 'streamer']);
         $stream = $this->stream($streamer);
         $comment = Comment::create([
             'stream_id' => $stream->id,
@@ -458,6 +459,21 @@ class CorePlatformTest extends TestCase
             ->assertDontSee('Hàng chờ kiểm duyệt')
             ->assertDontSee(route('moderation.comments.history', $comment));
 
+        $this->actingAs($streamer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Hàng chờ kiểm duyệt')
+            ->assertSee(route('moderation.comments.history', $comment))
+            ->assertDontSee(route('moderation.comments.update', [$comment, 'approve']));
+
+        $this->actingAs($streamer)
+            ->getJson(route('moderation.comments.history', $comment))
+            ->assertOk();
+
+        $this->actingAs($otherStreamer)
+            ->getJson(route('moderation.comments.history', $comment))
+            ->assertForbidden();
+
         $this->actingAs($moderator)
             ->get(route('streams.show', $stream))
             ->assertOk()
@@ -465,6 +481,47 @@ class CorePlatformTest extends TestCase
             ->assertSee(route('moderation.comments.history', $comment))
             ->assertSee('aria-labelledby="history-title"', false)
             ->assertSee('aria-hidden="true" inert tabindex="-1"', false);
+    }
+
+    public function test_stream_owner_poll_includes_pending_and_hidden_comments_without_moderation_actions(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+        $published = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $streamer->id,
+            'body' => 'Published by the channel owner',
+            'status' => 'published',
+            'moderation_source' => 'manual',
+            'idempotency_key' => 'stream-owner-poll-published',
+        ]);
+        $pending = Comment::create([
+            'stream_id' => $stream->id,
+            'body' => 'Pending visible to room owner',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'stream-owner-poll-pending',
+        ]);
+        $hidden = Comment::create([
+            'stream_id' => $stream->id,
+            'body' => 'Hidden visible to room owner',
+            'status' => 'hidden',
+            'moderation_source' => 'manual',
+            'idempotency_key' => 'stream-owner-poll-hidden',
+        ]);
+
+        $this->actingAs($streamer)
+            ->getJson(route('streams.comments.poll', [
+                'stream' => $stream,
+                'after_id' => 0,
+                'after_moderation_log_id' => 0,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('comments.0.id', $published->id)
+            ->assertJsonPath('comments.0.author_badge', 'Chủ kênh')
+            ->assertJsonPath('moderation_comments.0.id', $pending->id)
+            ->assertJsonPath('moderation_comments.1.id', $hidden->id)
+            ->assertJsonCount(0, 'removed_ids');
     }
 
     public function test_stream_search_matches_public_comments_but_never_pending_comments(): void
@@ -953,6 +1010,42 @@ class CorePlatformTest extends TestCase
             'owner_id' => $streamer->id,
             'spam_threshold' => '0.72',
         ]);
+    }
+
+    public function test_stream_owner_can_save_threshold_as_json_from_watch_page(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($streamer)
+            ->post(route('streams.update', $stream), [
+                '_method' => 'PUT',
+                'title' => $stream->title,
+                'description' => $stream->description,
+                'stream_source_url' => $stream->stream_source_url,
+                'is_live' => $stream->is_live,
+                'spam_threshold' => 0.74,
+            ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('spam_threshold', 0.74);
+
+        $this->assertDatabaseHas('streams', [
+            'id' => $stream->id,
+            'owner_id' => $streamer->id,
+            'spam_threshold' => '0.74',
+        ]);
+    }
+
+    public function test_hls_stream_renders_the_client_source_for_native_or_hls_js_playback(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+        $stream->update(['stream_source_url' => 'https://example.com/live.m3u8']);
+
+        $this->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('data-hls-url="https://example.com/live.m3u8"', false)
+            ->assertSee('data-player-status', false);
     }
 
     private function stream(User $owner): Stream

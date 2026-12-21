@@ -9,11 +9,11 @@ class StreamPolicy
 {
     public function create(User $user): bool
     {
-        return $user->hasRole('streamer');
+        return true;
     }
 
     public function update(User $user, Stream $stream): bool
     {
-        return $user->hasRole('streamer') && $stream->owner_id === $user->id;
+        return $stream->owner_id === $user->id;
     }
 }

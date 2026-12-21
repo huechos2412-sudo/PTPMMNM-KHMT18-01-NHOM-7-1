@@ -59,7 +59,7 @@ class CommentController extends Controller
         }
 
         return response()->json([
-            'comment' => $this->commentPayload($comment->fresh('user')),
+            'comment' => $this->commentPayload($comment->fresh('user:id,name,role'), $stream->owner_id),
             'duplicate' => ! $comment->wasRecentlyCreated,
             'moderation_fallback' => $comment->moderation_source === 'fallback_pending',
         ], $comment->wasRecentlyCreated ? 201 : 200);
@@ -75,17 +75,20 @@ class CommentController extends Controller
         $afterModerationLogId = (int) ($validated['after_moderation_log_id'] ?? 0);
 
         $published = $stream->comments()
-            ->with('user:id,name')
+            ->with('user:id,name,role')
             ->where('status', 'published')
             ->where('id', '>', $afterId)
             ->orderBy('id')
             ->limit(100)
             ->get();
 
-        $canModerate = $request->user()?->hasRole('moderator', 'admin') ?? false;
-        $moderationComments = $canModerate
+        $user = $request->user();
+        $canModerate = $user?->hasRole('moderator', 'admin') ?? false;
+        $canInspectModeration = $canModerate
+            || ($user?->hasRole('streamer') && $stream->owner_id === $user->id);
+        $moderationComments = $canInspectModeration
             ? $stream->comments()
-                ->with('user:id,name')
+                ->with('user:id,name,role')
                 ->whereIn('status', ['pending_review', 'hidden'])
                 ->where('id', '>', $afterId)
                 ->orderBy('id')
@@ -105,7 +108,7 @@ class CommentController extends Controller
             ->filter()
             ->unique('id')
             ->values();
-        $changedComments->loadMissing('user:id,name');
+        $changedComments        ->loadMissing('user:id,name,role');
 
         $ownStatuses = $request->user()
             ? $stream->comments()
@@ -118,7 +121,7 @@ class CommentController extends Controller
                 ->map(fn (Comment $comment): array => [
                     'id' => $comment->id,
                     'author' => 'Bạn',
-                    'body' => $comment->status === 'published' || $canModerate ? $comment->body : null,
+                    'body' => $comment->status === 'published' || $canInspectModeration ? $comment->body : null,
                     'status' => $comment->status,
                     'created_at' => $comment->created_at?->toIso8601String(),
                 ])
@@ -131,19 +134,19 @@ class CommentController extends Controller
         );
 
         return response()->json([
-            'comments' => $published->map(fn (Comment $comment): array => $this->commentPayload($comment)),
+            'comments' => $published->map(fn (Comment $comment): array => $this->commentPayload($comment, $stream->owner_id)),
             'comment_updates' => $changedComments
                 ->where('status', 'published')
-                ->map(fn (Comment $comment): array => $this->commentPayload($comment))
+                ->map(fn (Comment $comment): array => $this->commentPayload($comment, $stream->owner_id))
                 ->values(),
             'moderation_comments' => $moderationComments
-                ->concat($canModerate
+                ->concat($canInspectModeration
                     ? $changedComments->whereIn('status', ['pending_review', 'hidden'])
                     : collect())
                 ->unique('id')
-                ->map(fn (Comment $comment): array => $this->commentPayload($comment))
+                ->map(fn (Comment $comment): array => $this->commentPayload($comment, $stream->owner_id))
                 ->values(),
-            'removed_ids' => $canModerate
+            'removed_ids' => $canInspectModeration
                 ? collect()
                 : $changedComments->where('status', 'hidden')->pluck('id')->values(),
             'own_statuses' => $ownStatuses,
@@ -158,11 +161,19 @@ class CommentController extends Controller
     /**
      * @return array{id: int, author: string, body: string, status: string, created_at: ?string}
      */
-    private function commentPayload(Comment $comment): array
+    private function commentPayload(Comment $comment, int $streamOwnerId): array
     {
+        $authorBadge = match (true) {
+            $comment->user?->hasRole('admin') => 'Admin',
+            $comment->user?->hasRole('moderator') => 'Moderator',
+            $comment->user?->id === $streamOwnerId => 'Chủ kênh',
+            default => null,
+        };
+
         return [
             'id' => $comment->id,
             'author' => $comment->user?->name ?? $comment->external_author_name ?? 'Khách',
+            'author_badge' => $authorBadge,
             'body' => $comment->body,
             'status' => $comment->status,
             'created_at' => $comment->created_at?->toIso8601String(),
