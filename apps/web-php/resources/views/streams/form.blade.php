@@ -8,6 +8,12 @@
         <a class="studio-back" href="{{ route('streams.index') }}">Thoát</a>
     </section>
 
+    @if (! $stream->exists && $activeStream)
+        <section class="studio-notice" role="alert">
+            <p>Bạn đang có một livestream chưa kết thúc. Hãy kết thúc phòng hiện tại trước khi tạo live mới.</p>
+            <a class="button" href="{{ $activeStream->status === 'live' ? route('streams.show', $activeStream) : route('streams.edit', $activeStream) }}">Đi tới phòng hiện tại</a>
+        </section>
+    @else
     <form class="studio-layout" method="POST" enctype="multipart/form-data" action="{{ $stream->exists ? route('streams.update', $stream) : route('streams.store') }}" data-live-studio>
         @csrf
         @if ($stream->exists) @method('PUT') @endif
@@ -75,4 +81,40 @@
             </div>
         </div>
     </form>
+    @if ($stream->exists && in_array($stream->status, ['draft', 'live'], true))
+        <form class="studio-end-form" method="POST" action="{{ route('streams.end', $stream) }}" data-confirm-end-stream>
+            @csrf
+            @method('PATCH')
+            <button class="danger-button" type="submit">{{ $stream->status === 'live' ? 'Kết thúc livestream' : 'Hủy phòng chờ phát' }}</button>
+        </form>
+    @endif
+    @if ($stream->exists)
+        @canany(['hide', 'delete'], $stream)
+            <section class="studio-content-actions" aria-label="Quản lý trạng thái nội dung">
+                @can('hide', $stream)
+                    @if ($stream->visibility === 'hidden')
+                        <form method="POST" action="{{ route('streams.publish', $stream) }}">
+                            @csrf
+                            @method('PATCH')
+                            <button class="small-button" type="submit">Hiện nội dung công khai</button>
+                        </form>
+                    @else
+                        <form method="POST" action="{{ route('streams.hide', $stream) }}">
+                            @csrf
+                            @method('PATCH')
+                            <button class="small-button" type="submit">Ẩn khỏi kênh công khai</button>
+                        </form>
+                    @endif
+                @endcan
+                @can('delete', $stream)
+                    <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('Bạn có chắc muốn xóa nội dung này?')">
+                        @csrf
+                        @method('DELETE')
+                        <button class="danger-button" type="submit">Xóa nội dung</button>
+                    </form>
+                @endcan
+            </section>
+        @endcanany
+    @endif
+    @endif
 @endsection

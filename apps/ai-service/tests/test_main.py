@@ -90,6 +90,40 @@ class LocalModerationTests(TestCase):
                 self.assertIsNone(result.reason)
                 self.assertNotIn("status", result.model_dump())
 
+    def test_vietnamese_insults_and_family_attacks_are_scored_above_room_threshold(self):
+        examples = (
+            "mẹ bạn chắc phải vô cùng thất vọng khi sinh ra bạn",
+            "ngu",
+            "n.g.u",
+            "đồ khốn",
+            "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
+        )
+        for text in examples:
+            with self.subTest(text=text):
+                payload = ModerateRequest(comment_id=1, stream_id=1, text=text)
+                with patch("main.analyze_with_local_model", side_effect=AssertionError("Abuse rules must use the fast path.")):
+                    result = moderate(payload, x_simulate_error=None)
+
+                self.assertEqual(result.spam_score, 1.0)
+                self.assertEqual(result.label, "spam")
+                self.assertIsNotNone(result.reason)
+                self.assertNotIn("status", result.model_dump())
+
+    def test_sleeping_and_constructive_disagreement_are_not_marked_as_abuse(self):
+        examples = (
+            "Tối qua mình ngủ muộn nên hôm nay hơi mệt.",
+            "Mình không đồng ý với ý kiến này vì dữ liệu chưa đủ.",
+            "Phần trình bày này còn thiếu ví dụ và cần giải thích rõ hơn.",
+        )
+        for text in examples:
+            with self.subTest(text=text):
+                payload = ModerateRequest(comment_id=1, stream_id=1, text=text)
+                with patch("main.analyze_with_local_model", return_value=LocalModelResult(spam_score=0.05)):
+                    result = moderate(payload, x_simulate_error=None)
+
+                self.assertEqual(result.spam_score, 0.05)
+                self.assertEqual(result.label, "normal")
+
     def test_inference_timeout_is_bounded_and_returns_gateway_timeout(self):
         with patch("main.urllib.request.urlopen", side_effect=socket.timeout):
             with self.assertRaises(HTTPException) as raised:

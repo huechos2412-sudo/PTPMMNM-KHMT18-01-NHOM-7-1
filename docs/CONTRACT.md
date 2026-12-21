@@ -57,17 +57,53 @@ held for manual review with `moderation_source=fallback_pending`.
 | Table | Core columns |
 |---|---|
 | `users` | `id`, `name`, `email`, `password`, `role` (`viewer`, `streamer`, `moderator`, `admin`) |
-| `streams` | `id`, `owner_id`, `title`, `description`, `stream_source_url`, `is_live`, `spam_threshold` |
+| `streams` | `id`, `owner_id`, `title`, `description`, `stream_source_url`, `status` (`draft`, `live`, `ended`), `visibility` (`public`, `hidden`), nullable `deleted_at`, `is_live`, `spam_threshold`, `media_type` |
 | `comments` | `id`, `stream_id`, nullable `user_id`, nullable `external_author_name`, `body`, `status` (`published`, `pending_review`, `hidden`), nullable `spam_score`, `moderation_source` (`ai`, `manual`, `fallback_pending`), unique `idempotency_key`, timestamps |
 | `moderation_logs` | `id`, `comment_id`, nullable `actor_id`, `action`, `old_status`, `new_status`, `old_reason`, `new_reason`, `created_at` |
 | `api_clients` | `id`, `name`, unique `key_hash`, `is_active`, `created_at` |
+| `channel_subscriptions` | `id`, `subscriber_id`, `streamer_id`, unique pair, timestamps |
+| `channel_blocks` | `id`, `streamer_id`, `blocked_user_id`, unique pair, timestamps |
+| `content_action_logs` | `id`, nullable `actor_id`, `actor_role`, `target_type`, `target_id`, `action` (`hide`, `unhide`, `delete`), `created_at` |
+
+`GET /channels/{streamer}` renders the channel page. The current schema has no
+separate VOD table: ended `streams` rows with `media_type=video` appear in the
+Video tab. Hidden streams and soft-deleted rows are excluded from public
+discovery, search, channel pages, and direct playback. The channel owner and
+admin can inspect those rows on the channel page. Streamers may hide or
+soft-delete their own content; admins may do so for any streamer. Each content
+action records the actor ID, role snapshot, target type/ID, and action.
+
+Channel subscriptions populate the sidebar. A streamer block removes the
+blocked user's subscription and filters that streamer's content out of
+discovery/search/sidebar; channel pages, stream details, comments, polling, and
+moderation endpoints reject the blocked user. Admin access bypasses channel
+blocks for system administration. Only the channel owner can manage its block
+list; viewers and moderators cannot hide or delete stream content.
 
 The public feed is ordered by `comments.id` and exposes only `published`
 comments. Polling uses `after_id` for new comments and
 `after_moderation_log_id` for status transitions, so an approved older comment
-can enter an already-open feed and a hidden comment can be removed from it. A
-user may additionally receive their own `pending_review` comments as status
-updates. `hidden` comments are never part of the public feed.
+can enter an already-open feed and a hidden comment can be removed from it.
+Viewers do not receive pending or hidden comment data, including their own
+pending comments, through the page, comment-write response, or polling API.
+
+Moderation queues, actions, and history are scoped to a `stream_id`. A
+streamer can inspect and moderate comments only on their own stream page.
+Admins can inspect and act on a room queue only through that room's page;
+the general `/moderation` listing is not available to admins. Moderators must
+select one stream for `/moderation?stream_id=...`, and every action/history
+request must carry the same `stream_id` as the comment. The current schema has
+no per-stream moderator assignment table, so the moderator role remains
+global; explicit stream scoping prevents mixed-room queue responses but does
+not implement assignment-based authorization.
+
+Stream lifecycle uses `draft`, `live`, and `ended`; `is_live` remains the
+playback/listing flag. Streamers may have at most one `draft` or `live` stream.
+Creation, activation, and ending serialize on the owner row in a database
+transaction. The previous schema only stored `is_live`; during the lifecycle
+migration, legacy offline videos are treated as ended VODs and other offline
+media as drafts. This preserves existing video visibility but cannot determine
+whether an old offline video was an unstarted draft.
 
 ## External comment API
 

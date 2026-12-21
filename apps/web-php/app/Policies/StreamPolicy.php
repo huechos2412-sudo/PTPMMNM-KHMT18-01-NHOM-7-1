@@ -9,7 +9,7 @@ class StreamPolicy
 {
     public function create(User $user): bool
     {
-        return true;
+        return $user->hasRole('streamer');
     }
 
     public function update(User $user, Stream $stream): bool
@@ -17,8 +17,32 @@ class StreamPolicy
         return $stream->owner_id === $user->id;
     }
 
+    public function hide(User $user, Stream $stream): bool
+    {
+        return $user->hasRole('admin')
+            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+    }
+
+    public function delete(User $user, Stream $stream): bool
+    {
+        return $user->hasRole('admin')
+            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+    }
+
+    public function inspectModeration(User $user, Stream $stream): bool
+    {
+        return $user->hasRole('admin', 'moderator')
+            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+    }
+
+    public function moderateComments(User $user, Stream $stream): bool
+    {
+        return $user->hasRole('admin', 'moderator')
+            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+    }
+
     public function end(User $user, Stream $stream): bool
     {
-        return $user->hasRole('moderator') || $stream->owner_id === $user->id;
+        return $user->hasRole('moderator', 'admin') || $stream->owner_id === $user->id;
     }
 }

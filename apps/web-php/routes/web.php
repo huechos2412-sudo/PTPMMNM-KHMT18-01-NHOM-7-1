@@ -3,17 +3,23 @@
 use App\Http\Controllers\AdminStatisticsController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
+use App\Http\Controllers\ChannelBlockController;
+use App\Http\Controllers\ChannelController;
 use App\Http\Controllers\CommentController;
 use App\Http\Controllers\ModerationController;
 use App\Http\Controllers\ModerationHealthController;
 use App\Http\Controllers\ModerationHistoryController;
 use App\Http\Controllers\ModerationQueueController;
+use App\Http\Controllers\StreamContentController;
 use App\Http\Controllers\StreamController;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/streams');
 
 Route::get('/streams', [StreamController::class, 'index'])->name('streams.index');
+Route::get('/channels/{streamer}', [ChannelController::class, 'show'])
+    ->whereNumber('streamer')
+    ->name('channels.show');
 Route::get('/streams/{stream}', [StreamController::class, 'show'])->name('streams.show');
 Route::get('/streams/{stream}/comments', [CommentController::class, 'poll'])
     ->middleware('throttle:120,1')
@@ -33,6 +39,22 @@ Route::middleware('guest')->group(function (): void {
 
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
+    Route::post('/channels/{streamer}/subscribe', [ChannelController::class, 'subscribe'])
+        ->whereNumber('streamer')
+        ->name('channels.subscribe');
+    Route::delete('/channels/{streamer}/subscribe', [ChannelController::class, 'unsubscribe'])
+        ->whereNumber('streamer')
+        ->name('channels.unsubscribe');
+    Route::get('/channels/{streamer}/blocked-users', [ChannelBlockController::class, 'index'])
+        ->whereNumber('streamer')
+        ->name('channels.blocks.index');
+    Route::post('/channels/{streamer}/blocked-users', [ChannelBlockController::class, 'store'])
+        ->whereNumber('streamer')
+        ->name('channels.blocks.store');
+    Route::delete('/channels/{streamer}/blocked-users/{blockedUser}', [ChannelBlockController::class, 'destroy'])
+        ->whereNumber('streamer')
+        ->whereNumber('blockedUser')
+        ->name('channels.blocks.destroy');
     Route::get('/moderation', [ModerationQueueController::class, 'index'])->name('moderation.index');
     Route::get('/moderation/comments/{comment}/history', [ModerationHistoryController::class, 'show'])
         ->name('moderation.comments.history');
@@ -45,6 +67,9 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/my/streams/{stream}/edit', [StreamController::class, 'edit'])->name('streams.edit');
     Route::put('/my/streams/{stream}', [StreamController::class, 'update'])->name('streams.update');
     Route::patch('/my/streams/{stream}/end', [StreamController::class, 'end'])->name('streams.end');
+    Route::patch('/streams/{stream}/hide', [StreamContentController::class, 'hide'])->name('streams.hide');
+    Route::patch('/streams/{stream}/publish', [StreamContentController::class, 'restore'])->name('streams.publish');
+    Route::delete('/streams/{stream}', [StreamContentController::class, 'destroy'])->name('streams.destroy');
     Route::patch('/moderation/comments/{comment}/{action}', [ModerationController::class, 'update'])
         ->whereIn('action', ['approve', 'hide', 'restore'])
         ->name('moderation.comments.update');

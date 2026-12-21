@@ -24,6 +24,7 @@
         data-can-moderate="{{ $canModerate ? 'true' : 'false' }}"
         data-can-inspect="{{ $canInspectModeration ? 'true' : 'false' }}"
         data-streamer-id="{{ $stream->owner_id }}"
+        data-stream-id="{{ $stream->id }}"
         data-moderation-base="{{ url('/moderation/comments') }}">
         <div class="watch-column">
             <section class="watch-player" aria-label="Trình phát livestream">
@@ -53,7 +54,7 @@
                     </div>
                     <div class="channel-line">
                         <span class="channel-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
-                        <strong>{{ $stream->owner->name }}</strong>
+                        <a class="channel-name-link" href="{{ route('channels.show', $stream->owner) }}"><strong>{{ $stream->owner->name }}</strong></a>
                         <span aria-hidden="true">·</span>
                         <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : 'Phòng đã kết thúc' }}</span>
                         <span aria-hidden="true">·</span>
@@ -80,6 +81,32 @@
                                         <button class="danger-button end-stream-button" type="submit">Kết thúc livestream</button>
                                     </form>
                                 @endif
+                            @endcan
+                        </div>
+                    @endcanany
+                    @canany(['hide', 'delete'], $stream)
+                        <div class="watch-actions content-actions">
+                            @can('hide', $stream)
+                                @if ($stream->visibility === 'hidden')
+                                    <form method="POST" action="{{ route('streams.publish', $stream) }}">
+                                        @csrf
+                                        @method('PATCH')
+                                        <button class="small-button" type="submit">Hiện nội dung</button>
+                                    </form>
+                                @else
+                                    <form method="POST" action="{{ route('streams.hide', $stream) }}">
+                                        @csrf
+                                        @method('PATCH')
+                                        <button class="small-button" type="submit">Ẩn nội dung</button>
+                                    </form>
+                                @endif
+                            @endcan
+                            @can('delete', $stream)
+                                <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('Bạn có chắc muốn xóa nội dung này?')">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button class="danger-button" type="submit">Xóa nội dung</button>
+                                </form>
                             @endcan
                         </div>
                     @endcanany
@@ -138,6 +165,9 @@
                             <h2>Hàng chờ kiểm duyệt</h2>
                             <p class="muted">Bình luận chờ duyệt và bình luận đã ẩn trong phòng này.</p>
                         </div>
+                        @if (auth()->user()?->hasRole('moderator'))
+                            <a class="button-link secondary" href="{{ route('moderation.index', ['stream_id' => $stream->id]) }}">Mở bộ lọc hàng chờ</a>
+                        @endif
                     </div>
                     @forelse ($moderationQueue as $comment)
                         <article class="moderation-item" data-comment-id="{{ $comment->id }}" data-status="{{ $comment->status }}">
@@ -159,16 +189,16 @@
                                         : ['approve' => 'Duyệt', 'hide' => 'Ẩn'];
                                 @endphp
                                 @foreach ($actions as $action => $label)
-                                    <form method="POST" action="{{ route('moderation.comments.update', [$comment, $action]) }}" data-preserve-tab>
+                                    <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => $action, 'stream_id' => $stream->id]) }}" data-preserve-tab>
                                         @csrf
                                         @method('PATCH')
                                         <button class="{{ $action === 'hide' ? 'danger-button' : 'small-button' }}" type="submit">{{ $label }}</button>
                                     </form>
                                 @endforeach
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', $comment) }}">Xem log</button>
+                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">Xem log</button>
                             </div>
                             @else
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', $comment) }}">Xem log</button>
+                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">Xem log</button>
                             @endif
                         </article>
                     @empty
@@ -193,7 +223,7 @@
                                 </span>
                             </div>
                             @if ($log->comment)
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', $log->comment) }}">Chi tiết</button>
+                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $log->comment, 'stream_id' => $stream->id]) }}">Chi tiết</button>
                             @endif
                         </article>
                     @empty
@@ -229,9 +259,9 @@
                 </div>
                 <div class="filter-chips" role="group" aria-label="Lọc bình luận theo trạng thái">
                     <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">Tất cả</button>
-                    <button class="filter-chip" type="button" data-filter="pending_review" aria-pressed="false">Chờ duyệt</button>
                     <button class="filter-chip" type="button" data-filter="published" aria-pressed="false">Đã duyệt</button>
                     @if ($canInspectModeration)
+                        <button class="filter-chip" type="button" data-filter="pending_review" aria-pressed="false">Chờ duyệt</button>
                         <button class="filter-chip" type="button" data-filter="hidden" aria-pressed="false">Đã ẩn</button>
                     @endif
                 </div>
@@ -240,9 +270,7 @@
             <div class="comment-list" id="comment-list" aria-live="polite" aria-relevant="additions text">
                 @forelse ($comments as $comment)
                     @php
-                        $commentAuthor = $comment->status === 'pending_review' && ! $canInspectModeration
-                            ? 'Bạn'
-                            : ($comment->user?->name ?? $comment->external_author_name ?? 'Khách');
+                        $commentAuthor = $comment->user?->name ?? $comment->external_author_name ?? 'Khách';
                         $authorBadge = $comment->user?->hasRole('admin')
                             ? 'Admin'
                             : ($comment->user?->hasRole('moderator')
@@ -261,26 +289,26 @@
                                 <span class="status-chip" data-status="{{ $comment->status }}">{{ $statusLabels[$comment->status] ?? $comment->status }}</span>
                             @endif
                         </div>
-                        <p>{{ $comment->status === 'pending_review' && ! $canInspectModeration ? 'Đang chờ kiểm duyệt' : $comment->body }}</p>
+                        <p>{{ $comment->body }}</p>
                         <time datetime="{{ $comment->created_at->toIso8601String() }}">{{ $comment->created_at->format('H:i') }}</time>
                         @if ($canModerate)
                             <div class="moderation-quick-actions">
                                 @if ($comment->status === 'pending_review')
                                     @foreach (['approve' => 'Duyệt', 'hide' => 'Ẩn'] as $action => $label)
-                                        <form method="POST" action="{{ route('moderation.comments.update', [$comment, $action]) }}" data-preserve-tab>
+                                        <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => $action, 'stream_id' => $stream->id]) }}" data-preserve-tab>
                                             @csrf
                                             @method('PATCH')
                                             <button class="quick-action {{ $action === 'hide' ? 'is-danger' : '' }}" type="submit">{{ $label }}</button>
                                         </form>
                                     @endforeach
                                 @elseif ($comment->status === 'hidden')
-                                    <form method="POST" action="{{ route('moderation.comments.update', [$comment, 'restore']) }}" data-preserve-tab>
+                                    <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'restore', 'stream_id' => $stream->id]) }}" data-preserve-tab>
                                         @csrf
                                         @method('PATCH')
                                         <button class="quick-action" type="submit">Khôi phục</button>
                                     </form>
                                 @endif
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', $comment) }}">Xem log</button>
+                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">Xem log</button>
                             </div>
                         @endif
                     </article>

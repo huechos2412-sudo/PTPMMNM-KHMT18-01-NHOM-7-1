@@ -21,8 +21,11 @@ Health check: `GET http://127.0.0.1:8001/health`.
 The moderation model is `qwen2.5:3b` by default. It runs on the local Ollama
 server at `http://127.0.0.1:11434`; prompts and comments are not sent to a cloud
 API. FastAPI applies local spam-phrase, multiple-link, recent-hash, and
-repeated-text rules first. High-confidence rule scores (at least `0.75`) return
-without model inference; other comments use Ollama. FastAPI warms the model
+repeated-text rules first. High-confidence spam and Vietnamese profanity or
+personal-attack rules return without model inference; other comments use Ollama.
+The rule-assisted Vietnamese abuse checks cover direct insults, common profanity,
+separated-letter variants, and explicit family-attack patterns. This is a
+conservative safety net, not a complete toxicity classifier. FastAPI warms the model
 during startup with a 30-second cold-start budget and requests that Ollama keep
 it loaded (`keep_alive=-1`). This uses the model's memory (about 2.2 GB for the
 current `qwen2.5:3b` on the tested host) while Ollama is running. Warm inference
@@ -71,6 +74,22 @@ curl.exe -H "X-Simulate-Error: http_error" -H "Content-Type: application/json" `
 
 `SIMULATE_TIMEOUT_SECONDS` controls the timeout simulation delay (default 4).
 Failure simulation runs before model inference, so it does not require Ollama.
+
+## Vietnamese toxicity fixture evaluation
+
+The small synthetic evaluation set is at `datasets/vi_toxicity_fixtures.json`.
+Run the real local-model evaluation after Ollama and FastAPI's model are available:
+
+```powershell
+cd apps/ai-service
+.\.venv\Scripts\python.exe evaluate_vietnamese.py
+```
+
+The script reports the confusion matrix at score threshold `0.60`, FN/FP rates,
+warm-up time, and warm per-comment p50/p95/mean/max latency. The ten examples are
+hand-authored smoke fixtures, not a representative or production benchmark. Model
+weights are not fine-tuned by this repository; any training or offline model
+adaptation requires a separately reviewed, consented dataset and GPU workflow.
 
 The Laravel application sends:
 

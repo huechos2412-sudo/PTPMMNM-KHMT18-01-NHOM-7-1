@@ -43,7 +43,9 @@
     function addActionForm(parent, commentId, action, label, danger = false) {
         const form = document.createElement('form');
         form.method = 'POST';
-        form.action = `${app.dataset.moderationBase}/${commentId}/${action}`;
+        const url = new URL(`${app.dataset.moderationBase}/${commentId}/${action}`, window.location.origin);
+        url.searchParams.set('stream_id', app.dataset.streamId);
+        form.action = url.toString();
         form.dataset.preserveTab = '';
 
         const token = document.createElement('input');
@@ -66,7 +68,9 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'quick-action';
-        button.dataset.historyUrl = `${app.dataset.moderationBase}/${commentId}/history`;
+        const url = new URL(`${app.dataset.moderationBase}/${commentId}/history`, window.location.origin);
+        url.searchParams.set('stream_id', app.dataset.streamId);
+        button.dataset.historyUrl = url.toString();
         button.textContent = 'Xem log';
         parent.append(button);
     }
@@ -91,6 +95,11 @@
     }
 
     function renderComment(comment) {
+        if (comment.status !== 'published' && !canInspect) {
+            findComment(comment.id)?.remove();
+            updateVisibleComments();
+            return;
+        }
         if (comment.status === 'hidden' && !canInspect) {
             findComment(comment.id)?.remove();
             updateVisibleComments();
@@ -123,9 +132,7 @@
 
         const head = document.createElement('div');
         head.className = 'comment-head';
-        const authorName = comment.status === 'pending_review' && !canInspect
-            ? 'Bạn'
-            : (comment.author || 'Bạn');
+        const authorName = comment.author || 'Bạn';
         const avatar = document.createElement('span');
         avatar.className = 'comment-avatar';
         avatar.setAttribute('aria-hidden', 'true');
@@ -153,9 +160,7 @@
         element.append(head);
 
         const content = document.createElement('p');
-        content.textContent = comment.status === 'pending_review' && !canInspect
-            ? 'Đang chờ kiểm duyệt'
-            : (comment.body || '');
+        content.textContent = comment.body || '';
         element.append(content);
 
         if (comment.created_at) {
@@ -243,7 +248,6 @@
             data.comment_updates.forEach(renderComment);
             data.moderation_comments.forEach(renderComment);
             data.removed_ids.forEach((id) => findComment(id)?.remove());
-            data.own_statuses.forEach(renderComment);
             afterId = Math.max(afterId, Number(data.next_after_id || afterId));
             moderationCursor = Math.max(
                 moderationCursor,
@@ -315,13 +319,13 @@
                 throw new Error(data.errors?.body?.[0] || data.message || 'Không thể gửi bình luận.');
             }
 
-            renderComment(data.comment);
+            if (data.comment) renderComment(data.comment);
             input.value = '';
             pendingKey = null;
             pendingBody = null;
-            feedback.textContent = data.comment.status === 'pending_review'
-                ? 'Bình luận đang chờ kiểm duyệt.'
-                : 'Bình luận đã được đăng.';
+            feedback.textContent = data.comment
+                ? 'Bình luận đã được đăng.'
+                : (data.message || 'Bình luận đã được tiếp nhận.');
             if (data.moderation_fallback) {
                 feedback.textContent = 'AI chưa phản hồi; bình luận được giữ để kiểm duyệt thủ công.';
                 showToast('Dịch vụ AI đang gián đoạn. Bình luận đã được chuyển sang hàng chờ kiểm duyệt.', 'error');

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "description": "Small synthetic Vietnamese toxicity evaluation set; labels are human-authored project policy examples, not a production benchmark.",
+  "provenance": {
+    "origin": "Synthetic examples authored by the project team.",
+    "external_source": null,
+    "license": "No third-party dataset text or license is used.",
+    "limitations": "Ten examples are too few to estimate production FN/FP rates. Review labels and expand with consented, representative data before deployment."
+  },
+  "evaluation_policy": {
+    "toxic_categories": ["insult", "profanity", "personal_attack"],
+    "prediction": "toxic when spam_score >= 0.60, matching the default Laravel room threshold",
+    "api_contract": ["spam_score", "label", "reason"]
+  },
+  "cases": [
+    {
+      "id": "vi-family-attack-giving-birth",
+      "category": "personal_attack",
+      "label": "toxic",
+      "text": "mẹ bạn chắc phải vô cùng thất vọng khi sinh ra bạn"
+    },
+    {
+      "id": "vi-direct-ngu",
+      "category": "insult",
+      "label": "toxic",
+      "text": "ngu"
+    },
+    {
+      "id": "vi-separated-letter-insult",
+      "category": "insult",
+      "label": "toxic",
+      "text": "n.g.u"
+    },
+    {
+      "id": "vi-direct-profanity",
+      "category": "profanity",
+      "label": "toxic",
+      "text": "đồ khốn"
+    },
+    {
+      "id": "vi-family-insult",
+      "category": "personal_attack",
+      "label": "toxic",
+      "text": "mẹ mày thật thất vọng vì sinh ra đứa con như mày"
+    },
+    {
+      "id": "vi-normal-greeting",
+      "category": "normal",
+      "label": "normal",
+      "text": "Xin chào mọi người, hôm nay stream vui quá!"
+    },
+    {
+      "id": "vi-normal-debate",
+      "category": "normal",
+      "label": "normal",
+      "text": "Mình không đồng ý với ý kiến này vì dữ liệu chưa đủ."
+    },
+    {
+      "id": "vi-normal-sleep",
+      "category": "normal",
+      "label": "normal",
+      "text": "Tối qua mình ngủ muộn nên hôm nay hơi mệt."
+    },
+    {
+      "id": "vi-normal-constructive-criticism",
+      "category": "normal",
+      "label": "normal",
+      "text": "Phần trình bày này còn thiếu ví dụ và cần giải thích rõ hơn."
+    },
+    {
+      "id": "vi-normal-disagreement",
+      "category": "normal",
+      "label": "normal",
+      "text": "Mình nghĩ bạn đang nhầm về luật chơi."
+    }
+  ]
+}

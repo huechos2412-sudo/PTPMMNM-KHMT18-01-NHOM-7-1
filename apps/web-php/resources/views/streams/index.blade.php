@@ -26,7 +26,7 @@
                         <span class="youtube-channel-avatar">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
                         <div class="youtube-card-copy">
                             <a class="youtube-card-title" href="{{ route('streams.show', $stream) }}">{{ $stream->title }}</a>
-                            <a class="youtube-channel-name" href="{{ route('streams.show', $stream) }}">{{ $stream->owner->name }}</a>
+                            <a class="youtube-channel-name" href="{{ route('channels.show', $stream->owner) }}">{{ $stream->owner->name }}</a>
                             <p>{{ $stream->is_live ? 'Đang phát trực tiếp' : 'Phòng phát trực tiếp' }}</p>
                         </div>
                     </div>

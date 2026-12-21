@@ -45,7 +45,7 @@ class IdempotencyRaceTest extends TestCase
             ->postJson(route('streams.comments.store', $stream), ['body' => $body])
             ->assertOk()
             ->assertJsonPath('duplicate', true)
-            ->assertJsonPath('comment.status', 'pending_review');
+            ->assertJsonPath('comment', null);
 
         $this->assertDatabaseCount('comments', 1);
         $this->assertDatabaseCount('moderation_logs', 0);

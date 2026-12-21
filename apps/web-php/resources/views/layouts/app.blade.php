@@ -32,10 +32,16 @@
             </span>
             <div class="create-menu">
                 @auth
-                    <button class="create-button" type="button" aria-expanded="false">+ Tạo</button>
-                    <div class="create-dropdown" hidden>
-                        <a href="{{ route('streams.create') }}"><strong>Phát trực tiếp</strong><span>Tạo &amp; chuẩn bị livestream</span></a>
-                    </div>
+                    @if ($activeStreamerStream)
+                        <a class="create-button" href="{{ $activeStreamerStream->status === 'live' ? route('streams.show', $activeStreamerStream) : route('streams.edit', $activeStreamerStream) }}">
+                            {{ $activeStreamerStream->status === 'live' ? 'Đang phát' : 'Phòng đang chuẩn bị' }}
+                        </a>
+                    @else
+                        <button class="create-button" type="button" aria-expanded="false">+ Tạo</button>
+                        <div class="create-dropdown" hidden>
+                            <a href="{{ route('streams.create') }}"><strong>Phát trực tiếp</strong><span>Tạo &amp; chuẩn bị livestream</span></a>
+                        </div>
+                    @endif
                 @else
                     <a class="create-button" href="{{ route('login') }}">+ Tạo</a>
                 @endauth
@@ -76,13 +82,19 @@
             </a>
             <div class="sidebar-divider"></div>
             <p class="sidebar-heading">Kênh đăng ký</p>
-            @foreach (($sidebarStreams ?? collect())->take(6) as $stream)
-                <a class="sidebar-channel" href="{{ route('streams.show', $stream) }}" title="{{ $stream->owner->name }}">
-                    <span class="channel-avatar-mini">{{ mb_substr($stream->owner->name, 0, 1) }}</span>
-                    <span>{{ $stream->owner->name }}</span>
-                    @if ($stream->is_live)<i class="live-dot" title="Đang live"></i>@endif
+            @forelse (($sidebarChannels ?? collect()) as $channel)
+                <a class="sidebar-channel" href="{{ route('channels.show', $channel) }}" title="{{ $channel->name }}">
+                    <span class="channel-avatar-mini">{{ mb_substr($channel->name, 0, 1) }}</span>
+                    <span>{{ $channel->name }}</span>
+                    @if ($channel->live_streams_count > 0)<i class="live-dot" title="Đang live"></i>@endif
                 </a>
-            @endforeach
+            @empty
+                @auth
+                    <p class="sidebar-empty">Chưa đăng ký kênh nào.</p>
+                @else
+                    <a href="{{ route('login') }}"><span>Đăng nhập để đăng ký kênh</span></a>
+                @endauth
+            @endforelse
             <div class="sidebar-divider"></div>
             <p class="sidebar-heading">Bạn</p>
             @auth
@@ -92,9 +104,9 @@
                 <a href="{{ route('streams.index') }}?mine=1">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg><span>Phòng đã tạo</span>
                 </a>
-                @if (auth()->user()->hasRole('moderator', 'admin'))
-                    <a href="{{ route('moderation.index') }}">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6Z"/><path d="m9 12 2 2 4-5"/></svg><span>Cài đặt kiểm duyệt</span>
+                @if (auth()->user()->hasRole('moderator'))
+                    <a href="{{ route('streams.index') }}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6Z"/><path d="m9 12 2 2 4-5"/></svg><span>Chọn phòng kiểm duyệt</span>
                     </a>
                 @endif
             @else
@@ -106,6 +118,9 @@
     <main class="yt-main">
         @if (session('status'))
             <div class="toast toast-success" role="status">{{ session('status') }}</div>
+        @endif
+        @if (session('error'))
+            <div class="toast toast-error" role="alert">{{ session('error') }}</div>
         @endif
         @if ($errors->any())
             <div class="toast toast-error" role="alert">

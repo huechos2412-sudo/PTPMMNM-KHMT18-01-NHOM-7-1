@@ -45,6 +45,7 @@ class DatabaseSeeder extends Seeder
                 'description' => 'Livestream mẫu chạy bằng video MP4.',
                 'stream_source_url' => 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
                 'is_live' => true,
+                'status' => 'live',
                 'spam_threshold' => 0.60,
             ],
             [
@@ -52,6 +53,7 @@ class DatabaseSeeder extends Seeder
                 'description' => 'Nguồn mẫu HLS để kiểm tra player tương thích.',
                 'stream_source_url' => 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
                 'is_live' => false,
+                'status' => 'ended',
                 'spam_threshold' => 0.70,
             ],
         ];

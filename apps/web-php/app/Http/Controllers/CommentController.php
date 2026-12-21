@@ -18,6 +18,11 @@ class CommentController extends Controller
         ModerationClientInterface $moderationClient,
         CommentModerationService $commentModeration,
     ): JsonResponse {
+        if ($stream->isBlockedFor($request->user())) {
+            return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
+        }
+        abort_unless($stream->isVisibleTo($request->user()), 404);
+
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000', 'regex:/\S/u'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
@@ -58,15 +63,28 @@ class CommentController extends Controller
             $commentModeration->moderate($comment, $stream, $request->user()->id, $moderationClient);
         }
 
+        $wasRecentlyCreated = $comment->wasRecentlyCreated;
+        $comment = $comment->fresh('user:id,name,role');
+        $canInspectModeration = $request->user()->can('inspectModeration', $stream);
+        $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
+
         return response()->json([
-            'comment' => $this->commentPayload($comment->fresh('user:id,name,role'), $stream->owner_id),
-            'duplicate' => ! $comment->wasRecentlyCreated,
-            'moderation_fallback' => $comment->moderation_source === 'fallback_pending',
-        ], $comment->wasRecentlyCreated ? 201 : 200);
+            'comment' => $commentIsVisible
+                ? $this->commentPayload($comment, $stream->owner_id)
+                : null,
+            'message' => $commentIsVisible ? null : 'Bình luận đã được tiếp nhận.',
+            'duplicate' => ! $wasRecentlyCreated,
+            'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
+        ], $wasRecentlyCreated ? 201 : 200);
     }
 
     public function poll(Request $request, Stream $stream): JsonResponse
     {
+        if ($stream->isBlockedFor($request->user())) {
+            return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
+        }
+        abort_unless($stream->isVisibleTo($request->user()), 404);
+
         $validated = $request->validate([
             'after_id' => ['sometimes', 'integer', 'min:0'],
             'after_moderation_log_id' => ['sometimes', 'integer', 'min:0'],
@@ -83,9 +101,8 @@ class CommentController extends Controller
             ->get();
 
         $user = $request->user();
-        $canModerate = $user?->hasRole('moderator', 'admin') ?? false;
-        $canInspectModeration = $canModerate
-            || ($user?->hasRole('streamer') && $stream->owner_id === $user->id);
+        $canModerate = $user?->can('moderateComments', $stream) ?? false;
+        $canInspectModeration = $user?->can('inspectModeration', $stream) ?? false;
         $moderationComments = $canInspectModeration
             ? $stream->comments()
                 ->with('user:id,name,role')
@@ -108,24 +125,7 @@ class CommentController extends Controller
             ->filter()
             ->unique('id')
             ->values();
-        $changedComments        ->loadMissing('user:id,name,role');
-
-        $ownStatuses = $request->user()
-            ? $stream->comments()
-                ->where('user_id', $request->user()->id)
-                ->latest('id')
-                ->limit(100)
-                ->get(['id', 'body', 'status', 'created_at'])
-                ->sortBy('id')
-                ->values()
-                ->map(fn (Comment $comment): array => [
-                    'id' => $comment->id,
-                    'author' => 'Bạn',
-                    'body' => $comment->status === 'published' || $canInspectModeration ? $comment->body : null,
-                    'status' => $comment->status,
-                    'created_at' => $comment->created_at?->toIso8601String(),
-                ])
-            : collect();
+        $changedComments->loadMissing('user:id,name,role');
 
         $nextAfterId = max(
             $afterId,
@@ -149,7 +149,6 @@ class CommentController extends Controller
             'removed_ids' => $canInspectModeration
                 ? collect()
                 : $changedComments->where('status', 'hidden')->pluck('id')->values(),
-            'own_statuses' => $ownStatuses,
             'next_after_id' => $nextAfterId,
             'next_moderation_log_id' => max(
                 $afterModerationLogId,

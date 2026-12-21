@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class StreamController extends Controller
@@ -21,8 +23,12 @@ class StreamController extends Controller
         $search = trim($validated['q'] ?? '');
         $pattern = '%'.mb_strtolower($search).'%';
 
+        $viewer = $request->user();
         $streams = Stream::query()
+            ->publiclyDiscoverable()
             ->with('owner:id,name')
+            ->when($viewer && ! $viewer->hasRole('admin'), fn ($query) => $query
+                ->whereDoesntHave('owner.blockedUsers', fn ($blockedUsers) => $blockedUsers->whereKey($viewer->id)))
             ->when($search !== '', fn ($query) => $query->where(function ($query) use ($pattern): void {
                 $query->whereRaw('LOWER(title) LIKE ?', [$pattern])
                     ->orWhereRaw('LOWER(description) LIKE ?', [$pattern])
@@ -36,6 +42,10 @@ class StreamController extends Controller
             : Comment::query()
                 ->with(['stream:id,title', 'user:id,name'])
                 ->where('status', 'published')
+                ->whereHas('stream', fn ($query) => $query
+                    ->publiclyDiscoverable()
+                    ->when($viewer && ! $viewer->hasRole('admin'), fn ($query) => $query
+                        ->whereDoesntHave('owner.blockedUsers', fn ($blockedUsers) => $blockedUsers->whereKey($viewer->id))))
                 ->whereRaw('LOWER(body) LIKE ?', [$pattern])
                 ->latest('id')
                 ->limit(10)
@@ -44,22 +54,20 @@ class StreamController extends Controller
         return view('streams.index', compact('streams', 'commentResults', 'search'));
     }
 
-    public function show(Stream $stream): View
+    public function show(Request $request, Stream $stream): View|Response
     {
-        $user = auth()->user();
-        $canModerate = $user?->hasRole('moderator', 'admin') ?? false;
-        $canInspectModeration = $canModerate
-            || ($user?->hasRole('streamer') && $stream->owner_id === $user->id);
+        $user = $request->user();
+        if ($stream->isBlockedFor($user)) {
+            return response()->view('channels.blocked', ['streamer' => $stream->owner], 403);
+        }
+        abort_unless($stream->isVisibleTo($user), 404);
+
+        $canModerate = $user?->can('moderateComments', $stream) ?? false;
+        $canInspectModeration = $user?->can('inspectModeration', $stream) ?? false;
         $visibleStatuses = $canInspectModeration
             ? ['published', 'pending_review', 'hidden']
-            : ['published', 'pending_review'];
+            : ['published'];
         $cursorQuery = $stream->comments()->whereIn('status', $visibleStatuses);
-        if (! $canInspectModeration && auth()->check()) {
-            $cursorQuery->where(fn ($query) => $query->where('status', 'published')
-                ->orWhere(fn ($query) => $query->where('status', 'pending_review')->where('user_id', auth()->id())));
-        } elseif (! auth()->check()) {
-            $cursorQuery->where('status', 'published');
-        }
         $cursor = (int) $cursorQuery->max('id');
         $moderationCursor = (int) ModerationLog::query()
             ->whereHas('comment', fn ($query) => $query->where('stream_id', $stream->id))
@@ -68,16 +76,6 @@ class StreamController extends Controller
         $comments = $stream->comments()
             ->with('user:id,name,role')
             ->whereIn('status', $visibleStatuses)
-            ->when(! $canInspectModeration, function ($query): void {
-                $query->where(function ($query): void {
-                    $query->where('status', 'published');
-                    if (auth()->check()) {
-                        $query->orWhere(fn ($query) => $query
-                            ->where('status', 'pending_review')
-                            ->where('user_id', auth()->id()));
-                    }
-                });
-            })
             ->orderByDesc('id')
             ->limit(100)
             ->get()
@@ -113,11 +111,17 @@ class StreamController extends Controller
         ));
     }
 
-    public function create(): View
+    public function create(Request $request): View
     {
         $this->authorize('create', Stream::class);
+        $activeStream = $request->user()->hasRole('streamer')
+            ? $request->user()->streams()->whereIn('status', ['draft', 'live'])->first()
+            : null;
 
-        return view('streams.form', ['stream' => new Stream]);
+        return view('streams.form', [
+            'stream' => new Stream,
+            'activeStream' => $activeStream,
+        ]);
     }
 
     public function store(Request $request): RedirectResponse
@@ -127,10 +131,20 @@ class StreamController extends Controller
             $request->merge(['is_live' => '1']);
         }
 
-        $stream = Stream::create([
-            ...$this->validatedStream($request),
-            'owner_id' => $request->user()->id,
-        ]);
+        if ($request->user()->hasRole('streamer')) {
+            $created = $this->createForOwner($request->user(), $request);
+            if (! $created['created']) {
+                return $this->activeStreamRedirect($created['stream']);
+            }
+            $stream = $created['stream'];
+        } else {
+            $attributes = $this->validatedStream($request);
+            $attributes['status'] = $attributes['is_live'] ? 'live' : 'draft';
+            $stream = Stream::create([
+                ...$attributes,
+                'owner_id' => $request->user()->id,
+            ]);
+        }
 
         $status = $stream->is_live ? 'Phòng livestream đã bắt đầu phát.' : 'Đã lưu phòng ở trạng thái chờ phát.';
 
@@ -152,7 +166,19 @@ class StreamController extends Controller
         if ($request->has('go_live')) {
             $request->merge(['is_live' => '1']);
         }
-        $stream->update($this->validatedStream($request, $stream));
+        if ($request->user()->hasRole('streamer')) {
+            $existing = $this->updateForOwner($request->user(), $stream, $request);
+            if ($existing instanceof Stream) {
+                return $this->activeStreamRedirect($existing);
+            }
+        } else {
+            $attributes = $this->validatedStream($request, $stream);
+            $attributes['status'] = $attributes['is_live']
+                ? 'live'
+                : (in_array($stream->status, ['live', 'ended'], true) ? 'ended' : 'draft');
+            $stream->update($attributes);
+        }
+        $stream->refresh();
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -168,12 +194,79 @@ class StreamController extends Controller
     {
         $this->authorize('end', $stream);
 
-        if ($stream->is_live) {
-            $stream->update(['is_live' => false]);
-        }
+        DB::transaction(function () use ($stream): void {
+            User::query()->whereKey($stream->owner_id)->lockForUpdate()->firstOrFail();
+            $lockedStream = Stream::query()->lockForUpdate()->findOrFail($stream->id);
+            if ($lockedStream->status !== 'ended' || $lockedStream->is_live) {
+                $lockedStream->update(['is_live' => false, 'status' => 'ended']);
+            }
+        });
 
         return redirect()->route('streams.show', $stream)
             ->with('status', 'Đã kết thúc livestream.');
+    }
+
+    /**
+     * The owner-row lock serializes concurrent stream creation on PostgreSQL.
+     *
+     * @return array{stream: Stream, created: bool}
+     */
+    private function createForOwner(User $owner, Request $request): array
+    {
+        return DB::transaction(function () use ($owner, $request): array {
+            User::query()->whereKey($owner->id)->lockForUpdate()->firstOrFail();
+            $active = $owner->streams()
+                ->whereIn('status', ['draft', 'live'])
+                ->first();
+
+            if ($active) {
+                return ['stream' => $active, 'created' => false];
+            }
+
+            $attributes = $this->validatedStream($request);
+            $attributes['status'] = $attributes['is_live'] ? 'live' : 'draft';
+
+            return ['stream' => $owner->streams()->create($attributes), 'created' => true];
+        });
+    }
+
+    private function updateForOwner(User $owner, Stream $stream, Request $request): ?Stream
+    {
+        return DB::transaction(function () use ($owner, $stream, $request): ?Stream {
+            User::query()->whereKey($owner->id)->lockForUpdate()->firstOrFail();
+            $lockedStream = Stream::query()->lockForUpdate()->findOrFail($stream->id);
+            $attributes = $this->validatedStream($request, $lockedStream);
+            $attributes['status'] = $attributes['is_live']
+                ? 'live'
+                : (in_array($lockedStream->status, ['live', 'ended'], true) ? 'ended' : 'draft');
+
+            if (in_array($attributes['status'], ['draft', 'live'], true)) {
+                $active = $owner->streams()
+                    ->whereIn('status', ['draft', 'live'])
+                    ->where('id', '<>', $lockedStream->id)
+                    ->first();
+
+                if ($active) {
+                    return $active;
+                }
+            }
+
+            $lockedStream->update($attributes);
+
+            return null;
+        });
+    }
+
+    private function activeStreamRedirect(Stream $stream): RedirectResponse
+    {
+        $target = $stream->status === 'live'
+            ? route('streams.show', $stream)
+            : route('streams.edit', $stream);
+
+        return redirect($target)->with(
+            'error',
+            'Bạn đang có một livestream chưa kết thúc. Hãy kết thúc phòng hiện tại trước khi tạo live mới.',
+        );
     }
 
     /**

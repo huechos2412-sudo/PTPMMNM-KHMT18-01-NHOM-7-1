@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -57,6 +58,46 @@ class User extends Authenticatable
     public function comments(): HasMany
     {
         return $this->hasMany(Comment::class);
+    }
+
+    public function subscriptions(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            self::class,
+            'channel_subscriptions',
+            'subscriber_id',
+            'streamer_id',
+        )->withTimestamps();
+    }
+
+    public function subscribers(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            self::class,
+            'channel_subscriptions',
+            'streamer_id',
+            'subscriber_id',
+        )->withTimestamps();
+    }
+
+    public function blockedUsers(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            self::class,
+            'channel_blocks',
+            'streamer_id',
+            'blocked_user_id',
+        )->withTimestamps();
+    }
+
+    public function blockedBy(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            self::class,
+            'channel_blocks',
+            'blocked_user_id',
+            'streamer_id',
+        )->withTimestamps();
     }
 
     public function hasRole(string ...$roles): bool

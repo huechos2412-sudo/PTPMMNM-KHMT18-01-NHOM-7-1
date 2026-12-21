@@ -151,7 +151,7 @@
       "actor_role": "viewer",
       "is_comment_author": true,
       "target_comment_status": "pending_review",
-      "expected": "Show the notice 'Đang chờ kiểm duyệt'; do not expose body in public feed."
+      "expected": "Do not include pending content or pending status in the public feed or polling response; only room moderators and the stream owner may inspect it."
     },
     {
       "id": "moderator-can-approve",
@@ -169,10 +169,18 @@
       "expected_audit_entries": 2
     },
     {
-      "id": "streamer-cannot-moderate",
+      "id": "streamer-moderates-own-room-only",
       "actor_role": "streamer",
+      "scope": "owned stream_id",
       "action": "approve",
-      "expected_http_status": 403
+      "expected_status": "published",
+      "other_stream_expected_http_status": 403
+    },
+    {
+      "id": "admin-queue-is-room-scoped",
+      "actor_role": "admin",
+      "scope": "one stream_id on room page",
+      "expected": "Admin can inspect an individual room queue, not the global moderation listing or a mismatched stream_id."
     },
     {
       "id": "comment-body-is-escaped",

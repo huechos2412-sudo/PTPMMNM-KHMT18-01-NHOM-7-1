@@ -15,7 +15,7 @@
         <div>
             <p class="eyebrow">LIVEGUARD STUDIO</p>
             <h1>Kiểm duyệt bình luận</h1>
-            <p class="muted">Quản lý nội dung livestream và xem lại lịch sử xử lý.</p>
+            <p class="muted">Hàng chờ được giới hạn trong từng phòng livestream.</p>
         </div>
     </section>
 
@@ -27,9 +27,9 @@
         <label>
             Phòng
             <select name="stream_id">
-                <option value="">Tất cả phòng</option>
+                <option value="">Chọn một phòng</option>
                 @foreach ($streams as $stream)
-                    <option value="{{ $stream->id }}" @selected(($filters['stream_id'] ?? '') == $stream->id)>{{ $stream->title }}</option>
+                    <option value="{{ $stream->id }}" @selected($selectedStream->id == $stream->id)>{{ $stream->title }}</option>
                 @endforeach
             </select>
         </label>
@@ -37,7 +37,7 @@
             Trạng thái
             <select name="status">
                 <option value="">Tất cả trạng thái</option>
-                @foreach (['pending_review' => 'Chờ duyệt', 'published' => 'Đã duyệt', 'hidden' => 'Đã ẩn'] as $value => $label)
+                @foreach (['pending_review' => 'Chờ duyệt', 'hidden' => 'Đã ẩn'] as $value => $label)
                     <option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>
                 @endforeach
             </select>
@@ -45,7 +45,7 @@
         <label>Từ ngày <input type="date" name="from" value="{{ $filters['from'] ?? '' }}"></label>
         <label>Đến ngày <input type="date" name="to" value="{{ $filters['to'] ?? '' }}"></label>
         <button type="submit">Lọc</button>
-        <a class="button-link secondary" href="{{ route('moderation.index') }}">Xóa lọc</a>
+        <a class="button-link secondary" href="{{ route('moderation.index', ['stream_id' => $selectedStream->id]) }}">Xóa lọc</a>
     </form>
 
     <section class="moderation-panel moderation-queue" aria-live="polite" aria-label="Danh sách bình luận">
@@ -93,7 +93,7 @@
                 </div>
                 <div class="moderation-actions">
                         @if ($comment->status === 'pending_review')
-                            <form method="POST" action="{{ route('moderation.comments.update', [$comment, 'approve']) }}">
+                            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve', 'stream_id' => $selectedStream->id]) }}">
                                 @csrf
                                 @method('PATCH')
                                 <input name="reason" maxlength="1000" placeholder="Lý do (không bắt buộc)" aria-label="Lý do duyệt">
@@ -101,14 +101,14 @@
                             </form>
                         @endif
                         @if ($comment->status === 'hidden')
-                            <form method="POST" action="{{ route('moderation.comments.update', [$comment, 'restore']) }}">
+                            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'restore', 'stream_id' => $selectedStream->id]) }}">
                                 @csrf
                                 @method('PATCH')
                                 <input name="reason" maxlength="1000" placeholder="Lý do (không bắt buộc)" aria-label="Lý do khôi phục">
                                 <button class="small-button" type="submit">Khôi phục</button>
                             </form>
                         @elseif ($comment->status !== 'hidden')
-                            <form method="POST" action="{{ route('moderation.comments.update', [$comment, 'hide']) }}">
+                            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'hide', 'stream_id' => $selectedStream->id]) }}">
                                 @csrf
                                 @method('PATCH')
                                 <input name="reason" maxlength="1000" placeholder="Lý do (không bắt buộc)" aria-label="Lý do ẩn">

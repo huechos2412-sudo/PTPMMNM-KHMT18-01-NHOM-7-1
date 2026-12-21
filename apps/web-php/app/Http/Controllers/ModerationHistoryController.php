@@ -3,12 +3,18 @@
 namespace App\Http\Controllers;
 
 use App\Models\Comment;
+use App\Models\Stream;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ModerationHistoryController extends Controller
 {
-    public function show(Comment $comment): JsonResponse
+    public function show(Request $request, Comment $comment): JsonResponse
     {
+        abort_unless($request->filled('stream_id'), 403);
+        $stream = Stream::query()->findOrFail($request->integer('stream_id'));
+        abort_unless($stream->id === $comment->stream_id, 404);
+        abort_unless(! $stream->isBlockedFor($request->user()), 403);
         $this->authorize('viewHistory', $comment);
 
         $logs = $comment->moderationLogs()

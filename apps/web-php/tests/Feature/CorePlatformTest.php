@@ -102,6 +102,93 @@ class CorePlatformTest extends TestCase
             ->assertSee('name="spam_threshold"', false);
     }
 
+    public function test_viewer_cannot_open_stream_creation_form(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'viewer']))
+            ->get(route('streams.create'))
+            ->assertForbidden();
+    }
+
+    public function test_streamer_cannot_create_second_live_until_current_live_is_ended(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $current = $this->stream($streamer);
+        $payload = [
+            'title' => 'Second live',
+            'description' => 'Second stream attempt',
+            'stream_source_url' => 'https://example.com/second.mp4',
+            'is_live' => '0',
+            'spam_threshold' => '0.60',
+            'go_live' => '1',
+        ];
+
+        $this->actingAs($streamer)
+            ->get(route('streams.create'))
+            ->assertOk()
+            ->assertSee('Bạn đang có một livestream chưa kết thúc. Hãy kết thúc phòng hiện tại trước khi tạo live mới.')
+            ->assertSee(route('streams.show', $current), false)
+            ->assertDontSee('data-live-studio', false);
+
+        $this->post(route('streams.store'), $payload)
+            ->assertRedirect(route('streams.show', $current))
+            ->assertSessionHas('error');
+        $this->assertDatabaseCount('streams', 1);
+
+        $this->patch(route('streams.end', $current))
+            ->assertRedirect(route('streams.show', $current));
+        $this->assertDatabaseHas('streams', [
+            'id' => $current->id,
+            'is_live' => false,
+            'status' => 'ended',
+        ]);
+
+        $this->post(route('streams.store'), $payload)
+            ->assertRedirect();
+        $this->assertDatabaseHas('streams', [
+            'owner_id' => $streamer->id,
+            'title' => 'Second live',
+            'status' => 'live',
+        ]);
+    }
+
+    public function test_draft_stream_blocks_second_room_until_draft_is_ended(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $draftPayload = [
+            'title' => 'Prepared room',
+            'description' => null,
+            'stream_source_url' => 'https://example.com/prepared.mp4',
+            'is_live' => '0',
+            'spam_threshold' => '0.60',
+            'save_draft' => '1',
+        ];
+
+        $this->actingAs($streamer)
+            ->post(route('streams.store'), $draftPayload)
+            ->assertRedirect();
+        $draft = Stream::where('owner_id', $streamer->id)->firstOrFail();
+        $this->assertSame('draft', $draft->status);
+
+        $this->get(route('streams.edit', $draft))
+            ->assertOk()
+            ->assertSee('Hủy phòng chờ phát');
+
+        $this->post(route('streams.store'), [...$draftPayload, 'title' => 'Blocked room'])
+            ->assertRedirect(route('streams.edit', $draft))
+            ->assertSessionHas('error');
+        $this->assertDatabaseCount('streams', 1);
+
+        $this->patch(route('streams.end', $draft))
+            ->assertRedirect(route('streams.show', $draft));
+        $this->post(route('streams.store'), [...$draftPayload, 'title' => 'Next draft'])
+            ->assertRedirect();
+        $this->assertDatabaseHas('streams', [
+            'owner_id' => $streamer->id,
+            'title' => 'Next draft',
+            'status' => 'draft',
+        ]);
+    }
+
     public function test_guest_is_redirected_from_stream_creation_form_to_login(): void
     {
         $this->get(route('streams.create'))
@@ -187,7 +274,8 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'spam-pattern-comment')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'free money click here'])
             ->assertCreated()
-            ->assertJsonPath('comment.status', 'pending_review');
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('message', 'Bình luận đã được tiếp nhận.');
 
         $this->assertDatabaseHas('comments', [
             'idempotency_key' => 'spam-pattern-comment',
@@ -216,11 +304,11 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'obvious-spam-human-hide')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'free money click here'])
             ->assertCreated()
-            ->assertJsonPath('comment.status', 'pending_review');
+            ->assertJsonPath('comment', null);
 
         $comment = Comment::where('idempotency_key', 'obvious-spam-human-hide')->firstOrFail();
         $this->actingAs($moderator)
-            ->patch(route('moderation.comments.update', [$comment, 'hide']), ['reason' => 'Confirmed spam'])
+            ->patch($this->moderationUrl($comment, 'hide'), ['reason' => 'Confirmed spam'])
             ->assertRedirect();
 
         $this->assertDatabaseHas('comments', [
@@ -266,15 +354,22 @@ class CorePlatformTest extends TestCase
 
         $this->actingAs($author)
             ->get(route('streams.show', $stream))
-            ->assertSee('Đang chờ kiểm duyệt')
+            ->assertDontSee('Đang chờ kiểm duyệt')
             ->assertDontSee('Only its author can see the review notice');
 
+        $this->actingAs($author)
+            ->getJson(route('streams.comments.poll', ['stream' => $stream, 'after_id' => 0]))
+            ->assertOk()
+            ->assertJsonCount(0, 'comments')
+            ->assertJsonCount(0, 'moderation_comments')
+            ->assertJsonMissingPath('own_statuses');
+
         $this->actingAs($otherViewer)
-            ->patch(route('moderation.comments.update', [$comment, 'approve']))
+            ->patch($this->moderationUrl($comment, 'approve'))
             ->assertForbidden();
 
         $this->actingAs($moderator)
-            ->patch(route('moderation.comments.update', [$comment, 'approve']), ['reason' => 'Reviewed'])
+            ->patch($this->moderationUrl($comment, 'approve'), ['reason' => 'Reviewed'])
             ->assertRedirect();
 
         $this->assertDatabaseHas('comments', [
@@ -292,7 +387,7 @@ class CorePlatformTest extends TestCase
         ]);
 
         $this->actingAs($moderator)
-            ->patch(route('moderation.comments.update', [$comment, 'hide']))
+            ->patch($this->moderationUrl($comment, 'hide'))
             ->assertRedirect();
         $this->assertDatabaseHas('comments', ['id' => $comment->id, 'status' => 'hidden']);
         $this->assertDatabaseHas('moderation_logs', [
@@ -302,7 +397,7 @@ class CorePlatformTest extends TestCase
         ]);
 
         $this->actingAs($moderator)
-            ->patch(route('moderation.comments.update', [$comment, 'restore']))
+            ->patch($this->moderationUrl($comment, 'restore'))
             ->assertRedirect();
         $this->assertDatabaseHas('comments', ['id' => $comment->id, 'status' => 'published']);
         $this->assertDatabaseHas('moderation_logs', [
@@ -348,7 +443,7 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('next_after_id', $published->id);
 
         $this->actingAs($moderator)
-            ->patch(route('moderation.comments.update', [$pending, 'approve']))
+            ->patch($this->moderationUrl($pending, 'approve'))
             ->assertRedirect();
 
         $approvalLogId = ModerationLog::query()->max('id');
@@ -364,7 +459,7 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('next_moderation_log_id', $approvalLogId);
 
         $this->actingAs($moderator)
-            ->patch(route('moderation.comments.update', [$published, 'hide']))
+            ->patch($this->moderationUrl($published, 'hide'))
             ->assertRedirect();
 
         $this->actingAs($viewer)
@@ -382,6 +477,7 @@ class CorePlatformTest extends TestCase
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
         $moderator = User::factory()->create(['role' => 'moderator']);
+        $otherStream = $this->stream(User::factory()->create(['role' => 'streamer']));
         $stream = $this->stream($streamer);
         $pending = Comment::create([
             'stream_id' => $stream->id,
@@ -397,6 +493,13 @@ class CorePlatformTest extends TestCase
             'moderation_source' => 'manual',
             'idempotency_key' => 'moderator-poll-hidden',
         ]);
+        Comment::create([
+            'stream_id' => $otherStream->id,
+            'body' => 'Pending in a different room',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'moderator-poll-other-room',
+        ]);
 
         $this->actingAs($moderator)
             ->getJson(route('streams.comments.poll', [
@@ -407,6 +510,7 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertJsonPath('moderation_comments.0.id', $pending->id)
             ->assertJsonPath('moderation_comments.1.id', $hidden->id)
+            ->assertJsonCount(2, 'moderation_comments')
             ->assertJsonCount(0, 'removed_ids');
     }
 
@@ -435,11 +539,11 @@ class CorePlatformTest extends TestCase
         ]);
 
         $this->actingAs($viewer)
-            ->getJson(route('moderation.comments.history', $comment))
+            ->getJson($this->moderationHistoryUrl($comment))
             ->assertForbidden();
 
         $this->actingAs($moderator)
-            ->getJson(route('moderation.comments.history', $comment))
+            ->getJson($this->moderationHistoryUrl($comment))
             ->assertOk()
             ->assertJsonPath('comment.status', 'published')
             ->assertJsonPath('logs.0.action', 'approve')
@@ -469,12 +573,12 @@ class CorePlatformTest extends TestCase
         ]);
 
         $this->actingAs($moderator)
-            ->getJson(route('moderation.comments.history', $comment))
+            ->getJson($this->moderationHistoryUrl($comment))
             ->assertOk()
             ->assertJsonPath('logs.0.display_reason', 'Không có lý do được ghi trong nhật ký này.');
     }
 
-    public function test_stream_owner_can_inspect_moderation_but_only_moderators_can_act(): void
+    public function test_stream_owner_can_inspect_and_moderate_only_their_own_room(): void
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
@@ -494,33 +598,111 @@ class CorePlatformTest extends TestCase
             ->get(route('streams.show', $stream))
             ->assertOk()
             ->assertDontSee('Hàng chờ kiểm duyệt')
-            ->assertDontSee(route('moderation.comments.history', $comment));
+            ->assertDontSee($this->moderationHistoryUrl($comment));
 
         $this->actingAs($streamer)
             ->get(route('streams.show', $stream))
             ->assertOk()
             ->assertSee('Hàng chờ kiểm duyệt')
-            ->assertSee(route('moderation.comments.history', $comment))
-            ->assertDontSee(route('moderation.comments.update', [$comment, 'approve']));
+            ->assertSee($this->moderationHistoryUrl($comment))
+            ->assertSee(route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve', 'stream_id' => $stream->id]));
 
         $this->actingAs($streamer)
-            ->getJson(route('moderation.comments.history', $comment))
+            ->getJson($this->moderationHistoryUrl($comment))
             ->assertOk();
 
         $this->actingAs($otherStreamer)
-            ->getJson(route('moderation.comments.history', $comment))
+            ->getJson($this->moderationHistoryUrl($comment))
             ->assertForbidden();
+
+        $this->actingAs($streamer)
+            ->patch($this->moderationUrl($comment, 'approve'), ['reason' => 'Owner reviewed'])
+            ->assertRedirect();
+        $this->assertDatabaseHas('comments', ['id' => $comment->id, 'status' => 'published']);
 
         $this->actingAs($moderator)
             ->get(route('streams.show', $stream))
             ->assertOk()
             ->assertSee('Hàng chờ kiểm duyệt')
-            ->assertSee(route('moderation.comments.history', $comment))
+            ->assertSee($this->moderationHistoryUrl($comment))
             ->assertSee('aria-labelledby="history-title"', false)
             ->assertSee('aria-hidden="true" inert tabindex="-1"', false);
     }
 
-    public function test_stream_owner_poll_includes_pending_and_hidden_comments_without_moderation_actions(): void
+    public function test_other_streamer_cannot_inspect_or_moderate_another_rooms_queue(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $otherStreamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+        $comment = Comment::create([
+            'stream_id' => $stream->id,
+            'body' => 'Private pending comment in the owner room',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'other-streamer-scope',
+        ]);
+
+        $this->actingAs($otherStreamer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Hàng chờ kiểm duyệt')
+            ->assertDontSee('Private pending comment in the owner room');
+
+        $this->actingAs($otherStreamer)
+            ->getJson(route('streams.comments.poll', ['stream' => $stream, 'after_id' => 0]))
+            ->assertOk()
+            ->assertJsonCount(0, 'moderation_comments');
+
+        $this->actingAs($otherStreamer)
+            ->patch($this->moderationUrl($comment, 'approve'))
+            ->assertForbidden();
+    }
+
+    public function test_admin_moderation_queue_requires_a_room_page_scope(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $stream = $this->stream($owner);
+        $otherStream = $this->stream(User::factory()->create(['role' => 'streamer']));
+        $comment = Comment::create([
+            'stream_id' => $stream->id,
+            'body' => 'Room-scoped admin queue item',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'admin-queue-room-scope',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('moderation.index', ['stream_id' => $stream->id]))
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Room-scoped admin queue item');
+
+        $this->actingAs($admin)
+            ->getJson(route('moderation.comments.history', ['comment' => $comment]))
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->getJson(route('moderation.comments.history', [
+                'comment' => $comment,
+                'stream_id' => $otherStream->id,
+            ]))
+            ->assertNotFound();
+
+        $this->actingAs($admin)
+            ->patch(route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve']))
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->patch($this->moderationUrl($comment, 'approve'))
+            ->assertRedirect();
+        $this->assertDatabaseHas('comments', ['id' => $comment->id, 'status' => 'published']);
+    }
+
+    public function test_stream_owner_poll_includes_only_their_room_moderation_items(): void
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
         $stream = $this->stream($streamer);
@@ -625,8 +807,8 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'moderation-timeout')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'A safe comment'])
             ->assertCreated()
-            ->assertJsonPath('comment.status', 'pending_review')
-            ->assertJsonPath('moderation_fallback', true)
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('moderation_fallback', false)
             ->assertDontSee('private-provider-token-must-not-be-logged');
 
         $this->assertDatabaseHas('comments', [
@@ -667,8 +849,8 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'moderation-http-504')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'A harmless greeting'])
             ->assertCreated()
-            ->assertJsonPath('comment.status', 'pending_review')
-            ->assertJsonPath('moderation_fallback', true);
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('moderation_fallback', false);
 
         $comment = Comment::where('idempotency_key', 'moderation-http-504')->firstOrFail();
         $this->assertDatabaseHas('comments', [
@@ -745,7 +927,7 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'ai-high-score')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'High score comment'])
             ->assertCreated()
-            ->assertJsonPath('comment.status', 'pending_review');
+            ->assertJsonPath('comment', null);
 
         $this->withHeader('Idempotency-Key', 'ai-low-score')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'Low score comment'])
@@ -768,6 +950,34 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
+    public function test_maximum_room_threshold_still_holds_max_score_insults_for_review(): void
+    {
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => Http::response([
+                'spam_score' => 1.0,
+                'label' => 'spam',
+                'reason' => 'Ngôn từ xúc phạm trực tiếp.',
+            ], 200),
+        ]);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($viewer);
+        $stream->update(['spam_threshold' => 1.0]);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'max-score-insult')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngu'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null);
+
+        $comment = Comment::where('idempotency_key', 'max-score-insult')->firstOrFail();
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $comment->id,
+            'action' => 'ai_moderate',
+            'new_status' => 'pending_review',
+            'new_reason' => 'AI label: spam. Ngôn từ xúc phạm trực tiếp.',
+        ]);
+    }
+
     public function test_http_moderation_invalid_response_fails_closed(): void
     {
         Http::fake([
@@ -785,7 +995,7 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'http-moderation-invalid')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'A safe comment'])
             ->assertCreated()
-            ->assertJsonPath('comment.status', 'pending_review');
+            ->assertJsonPath('comment', null);
 
         $this->assertDatabaseHas('comments', [
             'idempotency_key' => 'http-moderation-invalid',
@@ -996,7 +1206,7 @@ class CorePlatformTest extends TestCase
 
         $this->actingAs($moderator)
             ->patch(
-                route('moderation.comments.update', [$comment, 'approve']),
+                $this->moderationUrl($comment, 'approve'),
                 ['reason' => 'Verified'],
                 ['Referer' => $queueUrl],
             )
@@ -1196,6 +1406,271 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertSee('data-hls-url="https://example.com/live.m3u8"', false)
             ->assertSee('data-player-status', false);
+    }
+
+    public function test_subscribed_channel_page_links_from_sidebar_and_separates_live_from_vod(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Channel Owner']);
+        $live = $this->stream($streamer);
+        $live->update(['title' => 'Channel live room']);
+        $vod = $this->stream($streamer);
+        $vod->update([
+            'title' => 'Channel VOD',
+            'is_live' => false,
+            'status' => 'ended',
+        ]);
+        $subscriber = User::factory()->create(['role' => 'viewer']);
+
+        $this->actingAs($subscriber)
+            ->post(route('channels.subscribe', $streamer))
+            ->assertRedirect();
+
+        $this->get(route('streams.index'))
+            ->assertOk()
+            ->assertSee('href="'.route('channels.show', $streamer).'"', false)
+            ->assertSee('Channel Owner');
+
+        $this->get(route('channels.show', $streamer))
+            ->assertOk()
+            ->assertSee('Channel live room')
+            ->assertSee('Channel VOD')
+            ->assertSee('Trang chủ / Tất cả')
+            ->assertSee('Trực tiếp')
+            ->assertSee('Video')
+            ->assertSee('Giới thiệu');
+
+        $this->get(route('channels.show', ['streamer' => $streamer, 'tab' => 'videos']))
+            ->assertOk()
+            ->assertSee('Channel VOD')
+            ->assertDontSee('Channel live room');
+
+        $this->get(route('channels.show', ['streamer' => $streamer, 'tab' => 'live']))
+            ->assertOk()
+            ->assertSee('TRỰC TIẾP')
+            ->assertSee('OFFLINE');
+    }
+
+    public function test_streamer_can_hide_and_soft_delete_owned_content_but_not_another_channels(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $otherOwner = User::factory()->create(['role' => 'streamer']);
+        $owned = $this->stream($owner);
+        $other = $this->stream($otherOwner);
+        $ownedVod = $this->stream($owner);
+        $ownedVod->update(['title' => 'Owned VOD', 'is_live' => false, 'status' => 'ended', 'media_type' => 'video']);
+        $otherVod = $this->stream($otherOwner);
+        $otherVod->update(['title' => 'Other VOD', 'is_live' => false, 'status' => 'ended', 'media_type' => 'video']);
+
+        $this->actingAs($owner)
+            ->get(route('streams.edit', $ownedVod))
+            ->assertOk()
+            ->assertSee(route('streams.hide', $ownedVod), false)
+            ->assertSee(route('streams.destroy', $ownedVod), false);
+
+        $this->actingAs($owner)
+            ->patch(route('streams.hide', $owned))
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('streams', ['id' => $owned->id, 'visibility' => 'hidden']);
+        $this->assertDatabaseHas('content_action_logs', [
+            'actor_id' => $owner->id,
+            'actor_role' => 'streamer',
+            'target_type' => 'stream',
+            'target_id' => $owned->id,
+            'action' => 'hide',
+        ]);
+
+        $this->patch(route('streams.hide', $other))->assertForbidden();
+        $this->delete(route('streams.destroy', $other))->assertForbidden();
+        $this->patch(route('streams.hide', $otherVod))->assertForbidden();
+        $this->delete(route('streams.destroy', $otherVod))->assertForbidden();
+        $this->delete(route('streams.destroy', $owned))
+            ->assertRedirect(route('channels.show', $owner));
+        $this->delete(route('streams.destroy', $ownedVod))
+            ->assertRedirect(route('channels.show', $owner));
+
+        $this->assertNotNull($owned->fresh()->deleted_at);
+        $this->assertNotNull($ownedVod->fresh()->deleted_at);
+        $this->assertDatabaseHas('content_action_logs', [
+            'actor_id' => $owner->id,
+            'actor_role' => 'streamer',
+            'target_id' => $owned->id,
+            'action' => 'delete',
+        ]);
+    }
+
+    public function test_admin_can_hide_and_soft_delete_content_owned_by_any_streamer(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $hidden = $this->stream($owner);
+        $deleted = $this->stream($owner);
+        $deleted->update(['is_live' => false, 'status' => 'ended', 'media_type' => 'video']);
+
+        $this->actingAs($admin)
+            ->patch(route('streams.hide', $hidden))
+            ->assertRedirect();
+        $this->delete(route('streams.destroy', $deleted))
+            ->assertRedirect(route('channels.show', $owner));
+
+        $this->assertDatabaseHas('streams', ['id' => $hidden->id, 'visibility' => 'hidden']);
+        $this->assertNotNull($deleted->fresh()->deleted_at);
+        $this->assertDatabaseHas('content_action_logs', [
+            'actor_id' => $admin->id,
+            'actor_role' => 'admin',
+            'target_id' => $deleted->id,
+            'action' => 'delete',
+        ]);
+    }
+
+    public function test_viewer_and_moderator_cannot_hide_or_delete_stream_content(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+
+        foreach ([
+            User::factory()->create(['role' => 'viewer']),
+            User::factory()->create(['role' => 'moderator']),
+        ] as $unauthorizedUser) {
+            $this->actingAs($unauthorizedUser)
+                ->patch(route('streams.hide', $stream))
+                ->assertForbidden();
+            $this->delete(route('streams.destroy', $stream))->assertForbidden();
+        }
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'visibility' => 'public']);
+        $this->assertDatabaseCount('content_action_logs', 0);
+    }
+
+    public function test_channel_block_hides_content_from_discovery_and_direct_urls_until_unblocked(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Blocking Streamer']);
+        $live = $this->stream($streamer);
+        $live->update(['title' => 'Blocked live']);
+        $vod = $this->stream($streamer);
+        $vod->update(['title' => 'Blocked VOD', 'is_live' => false, 'status' => 'ended']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $viewer->subscriptions()->attach($streamer->id);
+
+        $this->actingAs($streamer)
+            ->post(route('channels.blocks.store', $streamer), ['email' => $viewer->email])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+        ]);
+        $this->assertDatabaseMissing('channel_subscriptions', [
+            'streamer_id' => $streamer->id,
+            'subscriber_id' => $viewer->id,
+        ]);
+
+        $this->actingAs($viewer)
+            ->get(route('streams.index'))
+            ->assertOk()
+            ->assertDontSee('Blocked live')
+            ->assertDontSee('Blocked VOD')
+            ->assertDontSee(route('channels.show', $streamer), false);
+        $this->get(route('channels.show', $streamer))
+            ->assertForbidden()
+            ->assertSee('Bạn đã bị chặn khỏi kênh này');
+        $this->get(route('streams.show', $live))
+            ->assertForbidden()
+            ->assertSee('Bạn đã bị chặn khỏi kênh này');
+        $this->getJson(route('streams.comments.poll', $live))
+            ->assertForbidden()
+            ->assertJsonPath('message', 'Bạn đã bị chặn khỏi kênh này.');
+        $this->withHeader('Idempotency-Key', 'blocked-comment')
+            ->postJson(route('streams.comments.store', $live), ['body' => 'Blocked'])
+            ->assertForbidden();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))
+            ->get(route('streams.show', $live))
+            ->assertOk();
+
+        $this->actingAs($streamer)
+            ->delete(route('channels.blocks.destroy', [$streamer, $viewer]))
+            ->assertRedirect();
+
+        $this->actingAs($viewer)
+            ->get(route('streams.index'))
+            ->assertOk()
+            ->assertSee('Blocked live')
+            ->assertSee('Blocked VOD');
+        $this->get(route('channels.show', $streamer))->assertOk()->assertSee('Blocked live');
+        $this->get(route('streams.show', $live))->assertOk();
+    }
+
+    public function test_only_channel_owner_can_manage_the_channel_block_list(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $otherStreamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($otherStreamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertForbidden();
+        $this->actingAs($viewer)
+            ->post(route('channels.blocks.store', $streamer), ['email' => $viewer->email])
+            ->assertForbidden();
+        $this->actingAs($admin)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertForbidden();
+
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertSee('Người dùng đã chặn');
+    }
+
+    public function test_hidden_and_deleted_content_is_visible_only_to_owner_and_admin_on_channel_page(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $hidden = $this->stream($owner);
+        $hidden->update(['title' => 'Owner-only hidden content', 'visibility' => 'hidden']);
+        $deleted = $this->stream($owner);
+        $deleted->update(['title' => 'Owner-only deleted content', 'is_live' => false, 'status' => 'ended']);
+        $deleted->delete();
+
+        $this->actingAs($viewer)
+            ->get(route('channels.show', $owner))
+            ->assertOk()
+            ->assertDontSee('Owner-only hidden content')
+            ->assertDontSee('Owner-only deleted content');
+        $this->get(route('streams.show', $hidden))->assertNotFound();
+        $this->get(route('streams.show', $deleted))->assertNotFound();
+
+        $this->actingAs($owner)
+            ->get(route('channels.show', $owner))
+            ->assertOk()
+            ->assertSee('Owner-only hidden content')
+            ->assertSee('Owner-only deleted content')
+            ->assertSee('ĐÃ XÓA');
+        $this->actingAs($admin)
+            ->get(route('channels.show', $owner))
+            ->assertOk()
+            ->assertSee('Owner-only hidden content')
+            ->assertSee('Owner-only deleted content');
+    }
+
+    private function moderationUrl(Comment $comment, string $action): string
+    {
+        return route('moderation.comments.update', [
+            'comment' => $comment,
+            'action' => $action,
+            'stream_id' => $comment->stream_id,
+        ]);
+    }
+
+    private function moderationHistoryUrl(Comment $comment): string
+    {
+        return route('moderation.comments.history', [
+            'comment' => $comment,
+            'stream_id' => $comment->stream_id,
+        ]);
     }
 
     private function stream(User $owner): Stream
