@@ -12,6 +12,7 @@
     let afterId = Number(app.dataset.afterId || 0);
     let moderationCursor = Number(app.dataset.moderationCursor || 0);
     let polling = false;
+    let pollTimer = null;
     let pendingKey = null;
     let pendingBody = null;
     let searchTerm = '';
@@ -531,6 +532,7 @@
             if (feedback) feedback.textContent = 'Mất kết nối tạm thời. Đang thử lại...';
         } finally {
             polling = false;
+            pollTimer = window.setTimeout(poll, document.hidden ? 4000 : 1000);
         }
     }
 
@@ -1052,6 +1054,11 @@
     commentInput?.addEventListener('input', updateCharacterCount);
     updateCharacterCount();
     updateVisibleComments();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            window.clearTimeout(pollTimer);
+            poll();
+        }
+    });
     poll();
-    window.setInterval(poll, 4000);
 })();

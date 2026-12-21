@@ -100,7 +100,7 @@ Không mở cổng PostgreSQL/Neon trên firewall máy client.
    nếu thử trên cùng máy. Tạo bình luận bình thường không chứa spam/link để
    nó được `published`.
 4. Mở cùng stream ở cả hai máy. Máy B sẽ nhận bình luận mới qua JSON cursor
-   polling mỗi 4 giây, không cần refresh. Nếu B đang cuộn lên, danh sách không
+   polling mỗi giây khi tab đang mở (4 giây khi chạy nền), không cần refresh. Nếu B đang cuộn lên, danh sách không
    tự kéo xuống; bấm “Tin nhắn mới bên dưới” để tới cuối.
 5. Thử gửi liên tục và retry cùng request nếu có thể; mỗi thao tác trình duyệt
    tự tạo `Idempotency-Key`. Bình luận chờ duyệt của viewer chỉ hiện với chính

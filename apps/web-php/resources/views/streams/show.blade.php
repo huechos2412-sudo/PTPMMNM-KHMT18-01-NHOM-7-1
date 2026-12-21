@@ -185,7 +185,7 @@
 
             <section class="watch-tab-panel overview-card" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" data-panel="overview">
                 <p>{{ $stream->description ?: 'Chào mừng bạn đến với buổi livestream.' }}</p>
-                <p>Nguồn phát: {{ $isHls ? 'HLS' : 'MP4' }} · Bình luận tự cập nhật sau mỗi 4 giây.</p>
+                <p>Nguồn phát: {{ $isHls ? 'HLS' : 'MP4' }} · Bình luận tự cập nhật gần như tức thì.</p>
             </section>
 
             @if ($canInspectModeration)
@@ -259,7 +259,7 @@
             <header class="chat-heading">
                 <div>
                     <h2>Trò chuyện trực tiếp</h2>
-                    <p class="muted">Chỉ bình luận đã duyệt · cập nhật mỗi 4 giây</p>
+                    <p class="muted">Chỉ bình luận đã duyệt · cập nhật mỗi giây</p>
                 </div>
                 <div class="chat-heading-right">
                     <span class="connection-badge is-live" id="live-connection" data-state="{{ $stream->is_live ? 'connecting' : 'disconnected' }}">
