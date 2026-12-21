@@ -58,8 +58,8 @@ held for manual review with `moderation_source=fallback_pending`.
 |---|---|
 | `users` | `id`, `name`, `email`, `password`, `role` (`viewer`, `streamer`, `moderator`, `admin`) |
 | `streams` | `id`, `owner_id`, `title`, `description`, `stream_source_url`, `status` (`draft`, `live`, `ended`), `visibility` (`public`, `hidden`), nullable `deleted_at`, `is_live`, `spam_threshold`, `media_type` |
-| `comments` | `id`, `stream_id`, nullable `user_id`, nullable `external_author_name`, `body`, `status` (`published`, `pending_review`, `hidden`), nullable `spam_score`, `moderation_source` (`ai`, `manual`, `fallback_pending`), unique `idempotency_key`, timestamps |
-| `moderation_logs` | `id`, `comment_id`, nullable `actor_id`, `action`, `old_status`, `new_status`, `old_reason`, `new_reason`, `created_at` |
+| `comments` | `id`, `stream_id`, nullable `user_id`, nullable `external_author_name`, `body`, `status` (`published`, `pending_review`, `hidden`), nullable `spam_score`, `moderation_source` (`ai`, `manual`, `fallback_pending`), unique `idempotency_key`, timestamps, nullable `deleted_at` |
+| `moderation_logs` | `id`, `comment_id`, nullable `actor_id`, nullable `actor_role`, `action`, `old_status`, `new_status`, `old_reason`, `new_reason`, `created_at` |
 | `api_clients` | `id`, `name`, unique `key_hash`, `is_active`, `created_at` |
 | `channel_subscriptions` | `id`, `subscriber_id`, `streamer_id`, unique pair, timestamps |
 | `channel_blocks` | `id`, `streamer_id`, `blocked_user_id`, unique pair, timestamps |
@@ -80,10 +80,30 @@ moderation endpoints reject the blocked user. Admin access bypasses channel
 blocks for system administration. Only the channel owner can manage its block
 list; viewers and moderators cannot hide or delete stream content.
 
+Stream owners and admins may manually hide or soft-delete any comment in the
+scoped stream, regardless of its prior moderation status. These actions set the
+comment to `hidden`/`manual` and write `manual_hide` or `manual_delete` rows to
+`moderation_logs`, including `actor_role` and a short reason. Moderators retain
+their existing review actions but do not receive the owner/admin delete action.
+Browser action requests send `Accept: application/json` and `X-CSRF-TOKEN` to
+the existing hide, delete, approve, or restore routes. Successful JSON responses
+contain `ok`, `comment_id`, `status`, `deleted`, and ISO-8601 `updated_at`;
+`deleted` is true only for soft deletion. Requests without JSON negotiation keep
+the existing redirect behavior. Authorization and stream scoping are identical
+for both response formats.
+Polling returns `deleted_ids` from the stream-scoped moderation-log cursor so
+clients remove soft-deleted comments without a page refresh; hidden comments
+continue to use the normal hidden-status update path. AI scoring and fallback
+behavior are unchanged.
+
 The public feed is ordered by `comments.id` and exposes only `published`
 comments. Polling uses `after_id` for new comments and
 `after_moderation_log_id` for status transitions, so an approved older comment
 can enter an already-open feed and a hidden comment can be removed from it.
+The response carries published `comments` and `comment_updates`, scoped
+`moderation_comments` for authorized reviewers, `removed_ids` for hidden
+comments viewers cannot access, `deleted_ids` for soft-deleted comments, and
+the next values for both cursors.
 Viewers do not receive pending or hidden comment data, including their own
 pending comments, through the page, comment-write response, or polling API.
 

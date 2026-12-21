@@ -25,6 +25,7 @@ class ModerationHistoryController extends Controller
             ->map(fn ($log): array => [
                 'id' => $log->id,
                 'action' => $log->action,
+                'actor_role' => $log->actor_role,
                 'old_status' => $log->old_status,
                 'new_status' => $log->new_status,
                 'old_reason' => $log->old_reason,

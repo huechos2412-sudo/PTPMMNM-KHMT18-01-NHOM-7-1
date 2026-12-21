@@ -5,13 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class ModerationController extends Controller
 {
-    public function update(Request $request, Comment $comment, string $action): RedirectResponse
+    public function update(Request $request, Comment $comment, string $action): JsonResponse|RedirectResponse
     {
         abort_unless($request->filled('stream_id'), 403);
         $stream = Stream::query()->findOrFail($request->integer('stream_id'));
@@ -27,8 +28,12 @@ class ModerationController extends Controller
             'hide' => 'hidden',
             default => abort(404),
         };
+        $reason = $validated['reason'] ?? null;
+        if ($action === 'hide' && $request->user()->hasRole('streamer') && ! $reason) {
+            $reason = 'Streamer ẩn bình luận thủ công.';
+        }
 
-        DB::transaction(function () use ($comment, $request, $action, $nextStatus, $validated): void {
+        $updatedComment = DB::transaction(function () use ($comment, $request, $action, $nextStatus, $reason): Comment {
             $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
             $oldStatus = $lockedComment->status;
             $oldReason = $lockedComment->moderationLogs()->orderByDesc('id')->value('new_reason');
@@ -41,14 +46,140 @@ class ModerationController extends Controller
             ModerationLog::create([
                 'comment_id' => $lockedComment->id,
                 'actor_id' => $request->user()->id,
-                'action' => $action,
+                'actor_role' => $request->user()->role,
+                'action' => $action === 'hide' && $request->user()->hasRole('streamer')
+                    ? 'manual_hide'
+                    : $action,
                 'old_status' => $oldStatus,
                 'new_status' => $nextStatus,
                 'old_reason' => $oldReason,
-                'new_reason' => $validated['reason'] ?? null,
+                'new_reason' => $reason,
             ]);
+
+            return $lockedComment;
         });
 
-        return back()->with('status', 'Đã cập nhật trạng thái bình luận.');
+        return $this->mutationResponse(
+            $request,
+            $updatedComment,
+            false,
+            'Đã cập nhật trạng thái bình luận.',
+        );
+    }
+
+    public function hideComment(Request $request, Stream $stream, Comment $comment): JsonResponse|RedirectResponse
+    {
+        $this->authorizeManualCommentAction($request, $stream, $comment, 'hide');
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+        $reason = $validated['reason'] ?? ($request->user()->hasRole('admin')
+            ? 'Admin ẩn bình luận thủ công.'
+            : 'Streamer ẩn bình luận thủ công.');
+
+        $updatedComment = DB::transaction(function () use ($comment, $request, $reason): Comment {
+            $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+            $oldStatus = $lockedComment->status;
+
+            $lockedComment->update([
+                'status' => 'hidden',
+                'moderation_source' => 'manual',
+            ]);
+
+            ModerationLog::create([
+                'comment_id' => $lockedComment->id,
+                'actor_id' => $request->user()->id,
+                'actor_role' => $request->user()->role,
+                'action' => 'manual_hide',
+                'old_status' => $oldStatus,
+                'new_status' => 'hidden',
+                'old_reason' => $lockedComment->moderationLogs()->orderByDesc('id')->value('new_reason'),
+                'new_reason' => $reason,
+            ]);
+
+            return $lockedComment;
+        });
+
+        return $this->mutationResponse(
+            $request,
+            $updatedComment,
+            false,
+            'Bình luận đã được ẩn và ghi nhật ký.',
+        );
+    }
+
+    public function deleteComment(Request $request, Stream $stream, Comment $comment): JsonResponse|RedirectResponse
+    {
+        $this->authorizeManualCommentAction($request, $stream, $comment, 'delete');
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+        $reason = $validated['reason'] ?? ($request->user()->hasRole('admin')
+            ? 'Admin xóa bình luận thủ công.'
+            : 'Streamer xóa bình luận thủ công.');
+
+        $deletedComment = DB::transaction(function () use ($comment, $request, $reason): Comment {
+            $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+            $oldStatus = $lockedComment->status;
+
+            $lockedComment->update([
+                'status' => 'hidden',
+                'moderation_source' => 'manual',
+            ]);
+
+            ModerationLog::create([
+                'comment_id' => $lockedComment->id,
+                'actor_id' => $request->user()->id,
+                'actor_role' => $request->user()->role,
+                'action' => 'manual_delete',
+                'old_status' => $oldStatus,
+                'new_status' => 'hidden',
+                'old_reason' => $lockedComment->moderationLogs()->orderByDesc('id')->value('new_reason'),
+                'new_reason' => $reason,
+            ]);
+
+            $lockedComment->delete();
+
+            return $lockedComment;
+        });
+
+        return $this->mutationResponse(
+            $request,
+            $deletedComment,
+            true,
+            'Bình luận đã được xóa mềm và ghi nhật ký.',
+        );
+    }
+
+    private function mutationResponse(
+        Request $request,
+        Comment $comment,
+        bool $deleted,
+        string $message,
+    ): JsonResponse|RedirectResponse {
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'comment_id' => $comment->id,
+                'status' => $comment->status,
+                'deleted' => $deleted,
+                'updated_at' => $comment->updated_at?->toIso8601String(),
+                'message' => $message,
+            ]);
+        }
+
+        return back()->with('status', $message);
+    }
+
+    private function authorizeManualCommentAction(
+        Request $request,
+        Stream $stream,
+        Comment $comment,
+        string $ability,
+    ): void {
+        abort_unless($stream->id === $comment->stream_id, 404);
+        abort_unless(! $stream->isBlockedFor($request->user()), 403);
+        $this->authorize('manageComments', $stream);
+        $this->authorize($ability, $comment);
     }
 }

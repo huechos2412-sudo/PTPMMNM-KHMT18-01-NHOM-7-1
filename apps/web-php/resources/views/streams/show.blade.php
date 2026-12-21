@@ -22,7 +22,9 @@
         data-after-id="{{ $cursor }}"
         data-moderation-cursor="{{ $moderationCursor }}"
         data-can-moderate="{{ $canModerate ? 'true' : 'false' }}"
+        data-can-manage-comments="{{ $canManageComments ? 'true' : 'false' }}"
         data-can-inspect="{{ $canInspectModeration ? 'true' : 'false' }}"
+        data-block-users-url="{{ auth()->user()?->hasRole('streamer') && auth()->id() === $stream->owner_id ? route('channels.blocks.index', $stream->owner) : '' }}"
         data-streamer-id="{{ $stream->owner_id }}"
         data-stream-id="{{ $stream->id }}"
         data-moderation-base="{{ url('/moderation/comments') }}">
@@ -60,6 +62,14 @@
                         <span aria-hidden="true">·</span>
                         <span>{{ $isHls ? 'HLS' : 'Video mẫu' }}</span>
                     </div>
+                    @if ($stream->status === 'ended')
+                        <div class="ended-session-notice" role="status">
+                            <strong>Phiên live đã kết thúc.</strong>
+                            @can('create', \App\Models\Stream::class)
+                                <a class="button" href="{{ route('streams.create') }}">Tạo phiên live mới</a>
+                            @endcan
+                        </div>
+                    @endif
                     @if ($stream->description)
                         <details class="stream-description">
                             <summary>Hiện thêm</summary>
@@ -175,31 +185,20 @@
                                 <div class="comment-head">
                                     <strong>{{ $comment->user?->name ?? $comment->external_author_name ?? 'Khách' }}</strong>
                                     <span class="status-chip" data-status="{{ $comment->status }}">{{ $statusLabels[$comment->status] ?? $comment->status }}</span>
+                                    @include('streams.partials.comment-actions', [
+                                        'comment' => $comment,
+                                        'stream' => $stream,
+                                        'canModerate' => $canModerate,
+                                        'canManageComments' => $canManageComments,
+                                        'canInspectModeration' => $canInspectModeration,
+                                        'context' => 'queue',
+                                    ])
                                 </div>
                                 <p>{{ $comment->body }}</p>
                                 <span class="muted">{{ $comment->created_at->format('d/m/Y H:i') }}
                                     @if ($comment->spam_score !== null) · Spam score {{ number_format($comment->spam_score, 2) }} @endif
                                 </span>
                             </div>
-                            @if ($canModerate)
-                            <div class="moderation-actions">
-                                @php
-                                    $actions = $comment->status === 'hidden'
-                                        ? ['restore' => 'Khôi phục']
-                                        : ['approve' => 'Duyệt', 'hide' => 'Ẩn'];
-                                @endphp
-                                @foreach ($actions as $action => $label)
-                                    <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => $action, 'stream_id' => $stream->id]) }}" data-preserve-tab>
-                                        @csrf
-                                        @method('PATCH')
-                                        <button class="{{ $action === 'hide' ? 'danger-button' : 'small-button' }}" type="submit">{{ $label }}</button>
-                                    </form>
-                                @endforeach
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">Xem log</button>
-                            </div>
-                            @else
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">Xem log</button>
-                            @endif
                         </article>
                     @empty
                         <p class="empty-state">Không có bình luận trong hàng chờ.</p>
@@ -213,7 +212,7 @@
                             <div>
                                 <div class="comment-head">
                                     <strong>{{ $log->actor?->name ?? 'Tài khoản đã xóa' }}</strong>
-                                    <span class="muted">{{ $log->action }}</span>
+                                    <span class="muted">{{ $log->action }}@if ($log->actor_role) · {{ $log->actor_role }}@endif</span>
                                 </div>
                                 <p>{{ $log->comment?->body ?? 'Bình luận không còn khả dụng.' }}</p>
                                 <span class="muted">
@@ -288,29 +287,17 @@
                             @if ($canInspectModeration)
                                 <span class="status-chip" data-status="{{ $comment->status }}">{{ $statusLabels[$comment->status] ?? $comment->status }}</span>
                             @endif
+                            @include('streams.partials.comment-actions', [
+                                'comment' => $comment,
+                                'stream' => $stream,
+                                'canModerate' => $canModerate,
+                                'canManageComments' => $canManageComments,
+                                'canInspectModeration' => $canInspectModeration,
+                                'context' => 'chat',
+                            ])
                         </div>
                         <p>{{ $comment->body }}</p>
                         <time datetime="{{ $comment->created_at->toIso8601String() }}">{{ $comment->created_at->format('H:i') }}</time>
-                        @if ($canModerate)
-                            <div class="moderation-quick-actions">
-                                @if ($comment->status === 'pending_review')
-                                    @foreach (['approve' => 'Duyệt', 'hide' => 'Ẩn'] as $action => $label)
-                                        <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => $action, 'stream_id' => $stream->id]) }}" data-preserve-tab>
-                                            @csrf
-                                            @method('PATCH')
-                                            <button class="quick-action {{ $action === 'hide' ? 'is-danger' : '' }}" type="submit">{{ $label }}</button>
-                                        </form>
-                                    @endforeach
-                                @elseif ($comment->status === 'hidden')
-                                    <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'restore', 'stream_id' => $stream->id]) }}" data-preserve-tab>
-                                        @csrf
-                                        @method('PATCH')
-                                        <button class="quick-action" type="submit">Khôi phục</button>
-                                    </form>
-                                @endif
-                                <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">Xem log</button>
-                            </div>
-                        @endif
                     </article>
                 @empty
                     <p class="empty-chat" id="empty-chat">Chưa có bình luận. Hãy bắt đầu cuộc trò chuyện.</p>
@@ -352,6 +339,16 @@
 @endsection
 
 @push('overlays')
+    @if ($canManageComments)
+        <dialog class="comment-delete-dialog" id="comment-delete-dialog" aria-labelledby="comment-delete-title">
+            <h2 id="comment-delete-title">Xóa bình luận?</h2>
+            <p>Xóa bình luận này? Thao tác sẽ ẩn bình luận khỏi chat.</p>
+            <div class="comment-delete-dialog-actions">
+                <button class="comment-menu-item" type="button" data-delete-cancel>Hủy</button>
+                <button class="danger-button" type="button" data-delete-confirm>Xóa</button>
+            </div>
+        </dialog>
+    @endif
     @if ($canInspectModeration)
         <div class="slide-over-backdrop" id="history-backdrop" aria-hidden="true" hidden></div>
         <aside class="slide-over" id="history-drawer" role="dialog" aria-modal="true"

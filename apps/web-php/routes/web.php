@@ -73,4 +73,8 @@ Route::middleware('auth')->group(function (): void {
     Route::patch('/moderation/comments/{comment}/{action}', [ModerationController::class, 'update'])
         ->whereIn('action', ['approve', 'hide', 'restore'])
         ->name('moderation.comments.update');
+    Route::patch('/streams/{stream}/comments/{comment}/hide', [ModerationController::class, 'hideComment'])
+        ->name('streams.comments.hide');
+    Route::delete('/streams/{stream}/comments/{comment}', [ModerationController::class, 'deleteComment'])
+        ->name('streams.comments.destroy');
 });

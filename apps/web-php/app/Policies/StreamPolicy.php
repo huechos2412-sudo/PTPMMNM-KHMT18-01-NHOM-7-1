@@ -14,7 +14,8 @@ class StreamPolicy
 
     public function update(User $user, Stream $stream): bool
     {
-        return $stream->owner_id === $user->id;
+        return $stream->owner_id === $user->id
+            && in_array($stream->status, ['draft', 'live'], true);
     }
 
     public function hide(User $user, Stream $stream): bool
@@ -38,6 +39,12 @@ class StreamPolicy
     public function moderateComments(User $user, Stream $stream): bool
     {
         return $user->hasRole('admin', 'moderator')
+            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+    }
+
+    public function manageComments(User $user, Stream $stream): bool
+    {
+        return $user->hasRole('admin')
             || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
     }
 

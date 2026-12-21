@@ -4,7 +4,9 @@
     if (!app || !list) return;
 
     const canModerate = app.dataset.canModerate === 'true';
+    const canManageComments = app.dataset.canManageComments === 'true';
     const canInspect = app.dataset.canInspect === 'true';
+    const blockUsersUrl = app.dataset.blockUsersUrl || '';
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     let afterId = Number(app.dataset.afterId || 0);
     let moderationCursor = Number(app.dataset.moderationCursor || 0);
@@ -16,6 +18,7 @@
     let autoScrollPaused = false;
     let newMessageCount = 0;
     let lastFocusedElement = null;
+    let activeActionMenu = null;
 
     const statusLabels = {
         published: 'Đã duyệt',
@@ -47,6 +50,8 @@
         url.searchParams.set('stream_id', app.dataset.streamId);
         form.action = url.toString();
         form.dataset.preserveTab = '';
+        form.dataset.commentMutation = action;
+        form.setAttribute('role', 'none');
 
         const token = document.createElement('input');
         token.type = 'hidden';
@@ -58,7 +63,8 @@
         method.value = 'PATCH';
         const button = document.createElement('button');
         button.type = 'submit';
-        button.className = `quick-action${danger ? ' is-danger' : ''}`;
+        button.className = `comment-menu-item${danger ? ' is-danger' : ''}`;
+        button.setAttribute('role', 'menuitem');
         button.textContent = label;
         form.append(token, method, button);
         parent.append(form);
@@ -67,12 +73,172 @@
     function addHistoryButton(parent, commentId) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'quick-action';
+        button.className = 'comment-menu-item';
+        button.setAttribute('role', 'menuitem');
         const url = new URL(`${app.dataset.moderationBase}/${commentId}/history`, window.location.origin);
         url.searchParams.set('stream_id', app.dataset.streamId);
         button.dataset.historyUrl = url.toString();
         button.textContent = 'Xem log';
         parent.append(button);
+    }
+
+    function addManualCommentAction(parent, commentId, action, label, danger = false) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.setAttribute('role', 'none');
+        form.dataset.preserveTab = '';
+        form.dataset.commentMutation = action;
+        if (action === 'delete') form.dataset.confirmDelete = '';
+        form.action = action === 'hide'
+            ? `${window.location.origin}/streams/${app.dataset.streamId}/comments/${commentId}/hide`
+            : `${window.location.origin}/streams/${app.dataset.streamId}/comments/${commentId}`;
+
+        const token = document.createElement('input');
+        token.type = 'hidden';
+        token.name = '_token';
+        token.value = csrf;
+        const method = document.createElement('input');
+        method.type = 'hidden';
+        method.name = '_method';
+        method.value = action === 'delete' ? 'DELETE' : 'PATCH';
+        const button = document.createElement('button');
+        button.type = 'submit';
+        button.className = `comment-menu-item${danger ? ' is-danger' : ''}`;
+        button.setAttribute('role', 'menuitem');
+        button.textContent = label;
+        form.append(token, method, button);
+        parent.append(form);
+    }
+
+    function addMenuSeparator(menu) {
+        const separator = document.createElement('hr');
+        separator.setAttribute('role', 'separator');
+        menu.append(separator);
+    }
+
+    function createCommentActionMenu(comment) {
+        const items = [];
+        if (canInspect) items.push('history');
+        if (canModerate && comment.status === 'pending_review') {
+            items.push('approve');
+            if (!canManageComments) items.push('moderate-hide');
+        } else if (canModerate && comment.status === 'hidden') {
+            items.push('restore');
+        }
+        if (canManageComments && comment.status !== 'hidden') items.push('manual-hide');
+        if (blockUsersUrl) items.push('block-user');
+        if (canManageComments) items.push('delete');
+        if (!items.length) return null;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'comment-action-wrap';
+        wrap.dataset.commentActionWrap = '';
+
+        const trigger = document.createElement('button');
+        trigger.className = 'comment-menu-trigger';
+        trigger.type = 'button';
+        trigger.id = `comment-menu-trigger-chat-${comment.id}`;
+        trigger.setAttribute('aria-label', 'Thao tác với bình luận');
+        trigger.setAttribute('aria-haspopup', 'menu');
+        trigger.setAttribute('aria-expanded', 'false');
+        trigger.dataset.commentMenuTrigger = '';
+
+        const icon = document.createElement('span');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = '⋮';
+        trigger.append(icon);
+
+        const menu = document.createElement('div');
+        menu.className = 'comment-action-menu';
+        menu.id = `comment-menu-chat-${comment.id}`;
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-labelledby', trigger.id);
+        menu.hidden = true;
+        trigger.setAttribute('aria-controls', menu.id);
+
+        if (canInspect) addHistoryButton(menu, comment.id);
+        if (canModerate && comment.status === 'pending_review') {
+            addActionForm(menu, comment.id, 'approve', 'Duyệt');
+            if (!canManageComments) addActionForm(menu, comment.id, 'hide', 'Ẩn bình luận', true);
+        } else if (canModerate && comment.status === 'hidden') {
+            addActionForm(menu, comment.id, 'restore', 'Khôi phục');
+        }
+        if (canManageComments && comment.status !== 'hidden') {
+            addManualCommentAction(menu, comment.id, 'hide', 'Ẩn bình luận');
+        }
+        if (blockUsersUrl) {
+            const blockLink = document.createElement('a');
+            blockLink.className = 'comment-menu-item';
+            blockLink.href = blockUsersUrl;
+            blockLink.setAttribute('role', 'menuitem');
+            blockLink.textContent = 'Chặn người dùng…';
+            menu.append(blockLink);
+        }
+        if (canManageComments) {
+            if (menu.childElementCount) addMenuSeparator(menu);
+            addManualCommentAction(menu, comment.id, 'delete', 'Xóa bình luận', true);
+        }
+
+        wrap.append(trigger, menu);
+        return wrap;
+    }
+
+    function getActionMenuItems(menu) {
+        return [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+    }
+
+    function positionActionMenu() {
+        if (!activeActionMenu) return;
+        const { menu, trigger } = activeActionMenu;
+        const triggerRect = trigger.getBoundingClientRect();
+        const gutter = 8;
+        const width = Math.min(196, window.innerWidth - gutter * 2);
+
+        menu.style.width = `${width}px`;
+        menu.style.maxHeight = `${Math.max(120, window.innerHeight - gutter * 2)}px`;
+        const menuRect = menu.getBoundingClientRect();
+        const left = Math.max(
+            gutter,
+            Math.min(triggerRect.right - width, window.innerWidth - width - gutter),
+        );
+        const below = triggerRect.bottom + 6;
+        const top = below + menuRect.height <= window.innerHeight - gutter
+            ? below
+            : Math.max(gutter, triggerRect.top - menuRect.height - 6);
+
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+    }
+
+    function closeActionMenu(returnFocus = false) {
+        if (!activeActionMenu) return;
+        const { menu, trigger, origin } = activeActionMenu;
+        menu.hidden = true;
+        menu.style.removeProperty('width');
+        menu.style.removeProperty('max-height');
+        menu.style.removeProperty('left');
+        menu.style.removeProperty('top');
+        trigger.setAttribute('aria-expanded', 'false');
+        if (origin.isConnected) origin.append(menu);
+        activeActionMenu = null;
+        if (returnFocus && trigger.isConnected) trigger.focus();
+    }
+
+    function openActionMenu(trigger) {
+        const wrap = trigger.closest('[data-comment-action-wrap]');
+        const menu = wrap?.querySelector('[role="menu"]');
+        if (!wrap || !menu) return;
+        if (activeActionMenu?.trigger === trigger) {
+            closeActionMenu();
+            return;
+        }
+        closeActionMenu();
+        activeActionMenu = { menu, trigger, origin: wrap };
+        trigger.setAttribute('aria-expanded', 'true');
+        document.body.append(menu);
+        menu.hidden = false;
+        positionActionMenu();
+        getActionMenuItems(menu)[0]?.focus();
     }
 
     function updateNewMessagesButton() {
@@ -107,6 +273,12 @@
         }
 
         const wasAtBottom = nearBottom();
+        if (
+            activeActionMenu
+            && Number(activeActionMenu.trigger.closest('[data-comment-id]')?.dataset.commentId) === Number(comment.id)
+        ) {
+            closeActionMenu();
+        }
         const previousScrollTop = list.scrollTop;
         const previousScrollHeight = list.scrollHeight;
         let element = findComment(comment.id);
@@ -157,6 +329,8 @@
             chip.textContent = statusLabels[comment.status] || comment.status;
             head.append(chip);
         }
+        const actionMenu = createCommentActionMenu(comment);
+        if (actionMenu) head.append(actionMenu);
         element.append(head);
 
         const content = document.createElement('p');
@@ -173,19 +347,6 @@
             element.append(time);
         }
 
-        if (canModerate) {
-            const actions = document.createElement('div');
-            actions.className = 'moderation-quick-actions';
-            if (comment.status === 'pending_review') {
-                addActionForm(actions, comment.id, 'approve', 'Duyệt');
-                addActionForm(actions, comment.id, 'hide', 'Ẩn', true);
-            } else if (comment.status === 'hidden') {
-                addActionForm(actions, comment.id, 'restore', 'Khôi phục');
-            }
-            addHistoryButton(actions, comment.id);
-            element.append(actions);
-        }
-
         applyFilters();
         updateVisibleComments();
         if (wasAtBottom && !autoScrollPaused) {
@@ -198,6 +359,81 @@
             newMessageCount += 1;
             updateNewMessagesButton();
         }
+    }
+
+    function removeComment(id) {
+        const elements = [...app.querySelectorAll('[data-comment-id]')]
+            .filter((element) => Number(element.dataset.commentId) === Number(id));
+        if (!elements.length) return;
+        if (activeActionMenu && Number(activeActionMenu.trigger.closest('[data-comment-id]')?.dataset.commentId) === Number(id)) {
+            closeActionMenu();
+        }
+        elements.forEach((element) => {
+            if (element.dataset.removing === 'true') return;
+            element.dataset.removing = 'true';
+            element.classList.add('comment-removing');
+            window.setTimeout(() => {
+                const adjustment = scrollCompensationFor([element]);
+                element.remove();
+                list.scrollTop = Math.max(0, list.scrollTop - adjustment);
+                updateVisibleComments();
+            }, 150);
+        });
+    }
+
+    function scrollCompensationFor(elements) {
+        const viewportTop = list.getBoundingClientRect().top + list.clientTop;
+        return elements
+            .filter((element) => (
+                list.contains(element)
+                && !element.hidden
+                && element.getBoundingClientRect().bottom <= viewportTop
+            ))
+            .reduce((total, element) => total + element.getBoundingClientRect().height, 0);
+    }
+
+    function snapshotCommentNodes(id) {
+        return [...app.querySelectorAll('[data-comment-id]')]
+            .filter((element) => Number(element.dataset.commentId) === Number(id))
+            .map((element) => ({
+                parent: element.parentNode,
+                nextSibling: element.nextSibling,
+                clone: element.cloneNode(true),
+            }));
+    }
+
+    function restoreCommentNodes(id, snapshots, scrollTop) {
+        app.querySelectorAll('[data-comment-id]').forEach((element) => {
+            if (Number(element.dataset.commentId) === Number(id)) element.remove();
+        });
+        snapshots.forEach(({ parent, nextSibling, clone }) => {
+            if (!parent?.isConnected) return;
+            const anchor = nextSibling?.parentNode === parent ? nextSibling : null;
+            parent.insertBefore(clone, anchor);
+        });
+        list.scrollTop = scrollTop;
+        applyFilters();
+    }
+
+    function setCommentStatus(id, status) {
+        const elements = [...app.querySelectorAll('[data-comment-id]')]
+            .filter((element) => Number(element.dataset.commentId) === Number(id));
+        const willLeaveFilter = activeFilter !== 'all' && activeFilter !== status;
+        const adjustment = willLeaveFilter ? scrollCompensationFor(elements) : 0;
+        elements.forEach((element) => {
+            if (status === 'published' && element.classList.contains('moderation-item')) {
+                element.remove();
+                return;
+            }
+            element.dataset.status = status;
+            element.classList.toggle('pending-comment', status === 'pending_review');
+            element.querySelectorAll('.status-chip').forEach((chip) => {
+                chip.dataset.status = status;
+                chip.textContent = statusLabels[status] || status;
+            });
+        });
+        applyFilters();
+        if (adjustment) list.scrollTop = Math.max(0, list.scrollTop - adjustment);
     }
 
     function updateVisibleComments() {
@@ -247,7 +483,8 @@
             data.comments.forEach(renderComment);
             data.comment_updates.forEach(renderComment);
             data.moderation_comments.forEach(renderComment);
-            data.removed_ids.forEach((id) => findComment(id)?.remove());
+            data.removed_ids.forEach(removeComment);
+            (data.deleted_ids || []).forEach(removeComment);
             afterId = Math.max(afterId, Number(data.next_after_id || afterId));
             moderationCursor = Math.max(
                 moderationCursor,
@@ -420,15 +657,15 @@
             event.preventDefault();
             activateTab(available[next].dataset.tab, true);
         });
-        document.querySelectorAll('[data-preserve-tab]').forEach((form) => {
-            form.addEventListener('submit', () => {
-                const selected = tabs.querySelector('[aria-selected="true"]')?.dataset.tab || 'overview';
-                try {
-                    sessionStorage.setItem('liveguard-watch-tab', selected);
-                } catch (error) {
-                    console.warn('Không thể lưu tab đang mở.', error);
-                }
-            });
+        document.addEventListener('submit', (event) => {
+            const form = event.target.closest('[data-preserve-tab]');
+            if (!form) return;
+            const selected = tabs.querySelector('[aria-selected="true"]')?.dataset.tab || 'overview';
+            try {
+                sessionStorage.setItem('liveguard-watch-tab', selected);
+            } catch (error) {
+                console.warn('Không thể lưu tab đang mở.', error);
+            }
         });
         try {
             activateTab(sessionStorage.getItem('liveguard-watch-tab') || 'overview');
@@ -456,7 +693,8 @@
 
     async function openHistory(button) {
         if (!drawer || !drawerContent) return;
-        lastFocusedElement = button;
+        lastFocusedElement = button.closest('[data-comment-action-wrap]')
+            ?.querySelector('[data-comment-menu-trigger]') || button;
         drawerContent.replaceChildren();
         const loading = document.createElement('p');
         loading.className = 'drawer-empty';
@@ -530,10 +768,213 @@
         }
     }
 
-    document.addEventListener('click', (event) => {
-        const historyButton = event.target.closest('[data-history-url]');
-        if (historyButton) openHistory(historyButton);
+    const deleteDialog = document.getElementById('comment-delete-dialog');
+    let pendingDeleteForm = null;
+    let pendingDeleteSubmitter = null;
+    let deleteReturnFocus = null;
+
+    document.addEventListener('submit', (event) => {
+        const form = event.target.closest('form[data-confirm-delete]');
+        if (!form) return;
+        if (form.dataset.confirmed === 'true') {
+            delete form.dataset.confirmed;
+            return;
+        }
+
+        event.preventDefault();
+        if (!deleteDialog?.showModal) {
+            showToast('Trình duyệt không hỗ trợ hộp xác nhận xóa.', 'error');
+            return;
+        }
+
+        pendingDeleteForm = form;
+        pendingDeleteSubmitter = event.submitter;
+        deleteReturnFocus = activeActionMenu?.trigger
+            || form.closest('[data-comment-action-wrap]')?.querySelector('[data-comment-menu-trigger]')
+            || null;
+        closeActionMenu();
+        deleteDialog.showModal();
+        deleteDialog.querySelector('[data-delete-cancel]')?.focus();
     });
+
+    deleteDialog?.querySelector('[data-delete-cancel]')?.addEventListener('click', () => {
+        deleteDialog.close('cancel');
+    });
+    deleteDialog?.querySelector('[data-delete-confirm]')?.addEventListener('click', () => {
+        if (!pendingDeleteForm) return;
+        const form = pendingDeleteForm;
+        const submitter = pendingDeleteSubmitter;
+        pendingDeleteForm = null;
+        pendingDeleteSubmitter = null;
+        form.dataset.confirmed = 'true';
+        deleteDialog.close('confirm');
+        if (submitter && submitter.form === form) form.requestSubmit(submitter);
+        else form.requestSubmit();
+    });
+    deleteDialog?.addEventListener('close', () => {
+        if (deleteDialog.returnValue !== 'confirm' && deleteReturnFocus?.isConnected) {
+            deleteReturnFocus.focus();
+        }
+        deleteReturnFocus = null;
+    });
+
+    function commentMutationError(status, payload) {
+        if (status === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+        if (status === 404) return 'Bình luận không còn tồn tại trong phòng này.';
+        if (status === 419) return 'Phiên bảo mật đã hết hạn. Hãy tải lại trang rồi thử lại.';
+        if (status >= 500) return 'Máy chủ gặp lỗi khi cập nhật bình luận. Trạng thái đã được khôi phục.';
+        if (status === 422) return payload?.message || 'Yêu cầu không hợp lệ. Trạng thái đã được khôi phục.';
+        if (status) return 'Không thể cập nhật bình luận. Trạng thái đã được khôi phục.';
+        return 'Không kết nối được máy chủ. Trạng thái đã được khôi phục.';
+    }
+
+    document.addEventListener('submit', async (event) => {
+        const form = event.target.closest('form[data-comment-mutation]');
+        if (!form || event.defaultPrevented) return;
+
+        event.preventDefault();
+        const action = form.dataset.commentMutation;
+        const commentId = Number(form.closest('[data-comment-id]')?.dataset.commentId);
+        const submitter = event.submitter || form.querySelector('button[type="submit"]');
+        if (!Number.isInteger(commentId) || commentId < 1 || submitter?.disabled) return;
+
+        const focusTriggerId = activeActionMenu?.trigger.id
+            || form.closest('[data-comment-action-wrap]')?.querySelector('[data-comment-menu-trigger]')?.id;
+        const focusFallback = [...app.querySelectorAll('[data-comment-menu-trigger]')]
+            .find((trigger) => (
+                Number(trigger.closest('[data-comment-id]')?.dataset.commentId) !== commentId
+                && !trigger.closest('[hidden]')
+            ));
+        closeActionMenu(true);
+        const snapshots = snapshotCommentNodes(commentId);
+        const previousScrollTop = list.scrollTop;
+        const method = (form.querySelector('input[name="_method"]')?.value || form.method).toUpperCase();
+        const requestUrl = form.action;
+        const csrfToken = csrf || form.querySelector('input[name="_token"]')?.value || '';
+        if (submitter) submitter.disabled = true;
+
+        if (action === 'delete') {
+            const elements = [...app.querySelectorAll('[data-comment-id]')]
+                .filter((element) => Number(element.dataset.commentId) === commentId);
+            const adjustment = scrollCompensationFor(elements);
+            elements.forEach((element) => element.remove());
+            list.scrollTop = Math.max(0, list.scrollTop - adjustment);
+            updateVisibleComments();
+        } else if (action === 'hide') {
+            setCommentStatus(commentId, 'hidden');
+            list.scrollTop = previousScrollTop;
+        } else if (action === 'approve' || action === 'restore') {
+            setCommentStatus(commentId, 'published');
+            list.scrollTop = previousScrollTop;
+        }
+
+        try {
+            const response = await fetch(requestUrl, {
+                method,
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                cache: 'no-store',
+            });
+            const payload = await response.json().catch(() => null);
+            if (!response.ok) {
+                const error = new Error(commentMutationError(response.status, payload));
+                error.status = response.status;
+                throw error;
+            }
+            if (
+                payload?.ok !== true
+                || Number(payload.comment_id) !== commentId
+                || payload.deleted !== (action === 'delete')
+                || !statusLabels[payload.status]
+            ) {
+                throw new Error('Phản hồi cập nhật không hợp lệ. Trạng thái đã được khôi phục.');
+            }
+
+            if (payload.deleted) {
+                app.querySelectorAll('[data-comment-id]').forEach((element) => {
+                    if (Number(element.dataset.commentId) === commentId) element.remove();
+                });
+                updateVisibleComments();
+            } else {
+                setCommentStatus(commentId, payload.status);
+                list.scrollTop = previousScrollTop;
+            }
+            const focusTarget = (focusTriggerId ? document.getElementById(focusTriggerId) : null)
+                || (focusFallback?.isConnected ? focusFallback : null);
+            focusTarget?.focus();
+            showToast(payload.message || 'Đã cập nhật bình luận.');
+            window.setTimeout(poll, 0);
+        } catch (error) {
+            restoreCommentNodes(commentId, snapshots, previousScrollTop);
+            const restoredTrigger = focusTriggerId ? document.getElementById(focusTriggerId) : null;
+            (restoredTrigger || (focusFallback?.isConnected ? focusFallback : null))?.focus();
+            showToast(
+                error.status
+                    ? commentMutationError(error.status, null)
+                    : (error instanceof TypeError
+                        ? commentMutationError(0)
+                        : (error.message || commentMutationError(0))),
+                'error',
+            );
+        } finally {
+            if (submitter?.isConnected) submitter.disabled = false;
+        }
+    });
+
+    document.addEventListener('click', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+
+        const trigger = target.closest('[data-comment-menu-trigger]');
+        if (trigger) {
+            openActionMenu(trigger);
+            return;
+        }
+
+        const historyButton = target.closest('[data-history-url]');
+        if (historyButton) {
+            if (activeActionMenu?.menu.contains(historyButton)) closeActionMenu();
+            openHistory(historyButton);
+            return;
+        }
+
+        if (activeActionMenu && !activeActionMenu.menu.contains(target)) {
+            closeActionMenu();
+        }
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (!activeActionMenu) return;
+        const items = getActionMenuItems(activeActionMenu.menu);
+        const currentIndex = items.indexOf(document.activeElement);
+
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            closeActionMenu(true);
+            return;
+        }
+        if (event.key === 'Tab') {
+            event.preventDefault();
+            closeActionMenu(true);
+            return;
+        }
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !items.length) return;
+
+        event.preventDefault();
+        const nextIndex = event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+                ? items.length - 1
+                : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[nextIndex].focus();
+    });
+
+    window.addEventListener('resize', positionActionMenu);
+    window.addEventListener('scroll', positionActionMenu, true);
+
     document.getElementById('history-close')?.addEventListener('click', closeDrawer);
     backdrop?.addEventListener('click', closeDrawer);
     document.addEventListener('keydown', (event) => {

@@ -12,6 +12,7 @@ class ModerationLog extends Model
     protected $fillable = [
         'comment_id',
         'actor_id',
+        'actor_role',
         'action',
         'old_status',
         'new_status',
@@ -27,7 +28,7 @@ class ModerationLog extends Model
 
     public function comment(): BelongsTo
     {
-        return $this->belongsTo(Comment::class);
+        return $this->belongsTo(Comment::class)->withTrashed();
     }
 
     public function actor(): BelongsTo

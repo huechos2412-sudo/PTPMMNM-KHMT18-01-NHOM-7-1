@@ -8,7 +8,7 @@
         <h1>Người dùng đã chặn</h1>
         <p class="muted">Người bị chặn không thể xem nội dung hoặc gửi bình luận trong kênh của bạn. Admin vẫn có quyền quản trị hệ thống.</p>
 
-        <form class="block-user-form" method="POST" action="{{ route('channels.blocks.store', $streamer) }}">
+        <form class="block-user-form" id="block-user-form" method="POST" action="{{ route('channels.blocks.store', $streamer) }}">
             @csrf
             <label for="blocked-user-email">Email tài khoản cần chặn</label>
             <div>

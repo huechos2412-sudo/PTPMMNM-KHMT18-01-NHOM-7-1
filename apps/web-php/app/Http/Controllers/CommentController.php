@@ -126,6 +126,11 @@ class CommentController extends Controller
             ->unique('id')
             ->values();
         $changedComments->loadMissing('user:id,name,role');
+        $deletedIds = $moderationLogs
+            ->where('action', 'manual_delete')
+            ->pluck('comment_id')
+            ->unique()
+            ->values();
 
         $nextAfterId = max(
             $afterId,
@@ -149,6 +154,7 @@ class CommentController extends Controller
             'removed_ids' => $canInspectModeration
                 ? collect()
                 : $changedComments->where('status', 'hidden')->pluck('id')->values(),
+            'deleted_ids' => $deletedIds,
             'next_after_id' => $nextAfterId,
             'next_moderation_log_id' => max(
                 $afterModerationLogId,

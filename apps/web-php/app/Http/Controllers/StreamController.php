@@ -6,11 +6,13 @@ use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 
 class StreamController extends Controller
@@ -63,6 +65,7 @@ class StreamController extends Controller
         abort_unless($stream->isVisibleTo($user), 404);
 
         $canModerate = $user?->can('moderateComments', $stream) ?? false;
+        $canManageComments = $user?->can('manageComments', $stream) ?? false;
         $canInspectModeration = $user?->can('inspectModeration', $stream) ?? false;
         $visibleStatuses = $canInspectModeration
             ? ['published', 'pending_review', 'hidden']
@@ -107,6 +110,7 @@ class StreamController extends Controller
             'cursor',
             'moderationCursor',
             'canModerate',
+            'canManageComments',
             'canInspectModeration',
         ));
     }
@@ -131,19 +135,33 @@ class StreamController extends Controller
             $request->merge(['is_live' => '1']);
         }
 
-        if ($request->user()->hasRole('streamer')) {
-            $created = $this->createForOwner($request->user(), $request);
-            if (! $created['created']) {
-                return $this->activeStreamRedirect($created['stream']);
+        try {
+            if ($request->user()->hasRole('streamer')) {
+                $created = $this->createForOwner($request->user(), $request);
+                if (! $created['created']) {
+                    return $this->activeStreamRedirect($created['stream']);
+                }
+                $stream = $created['stream'];
+            } else {
+                $attributes = $this->validatedStream($request);
+                $attributes['status'] = $attributes['is_live'] ? 'live' : 'draft';
+                $stream = Stream::create([
+                    ...$attributes,
+                    'owner_id' => $request->user()->id,
+                ]);
             }
-            $stream = $created['stream'];
-        } else {
-            $attributes = $this->validatedStream($request);
-            $attributes['status'] = $attributes['is_live'] ? 'live' : 'draft';
-            $stream = Stream::create([
-                ...$attributes,
-                'owner_id' => $request->user()->id,
+        } catch (QueryException $exception) {
+            Log::error('Stream creation database insert failed.', [
+                'operation' => 'stream_store',
+                'actor_id' => $request->user()->id,
+                'actor_role' => $request->user()->role,
+                'sql_state' => $exception->errorInfo[0] ?? (string) $exception->getCode(),
+                'connection' => (new Stream)->getConnectionName() ?? config('database.default'),
             ]);
+
+            return back()
+                ->withInput()
+                ->with('error', 'Không thể lưu livestream lúc này. Vui lòng thử lại sau.');
         }
 
         $status = $stream->is_live ? 'Phòng livestream đã bắt đầu phát.' : 'Đã lưu phòng ở trạng thái chờ phát.';
@@ -163,6 +181,11 @@ class StreamController extends Controller
     public function update(Request $request, Stream $stream): JsonResponse|RedirectResponse
     {
         $this->authorize('update', $stream);
+        abort_if(
+            $stream->status === 'ended',
+            409,
+            'Phiên live đã kết thúc. Hãy tạo một phiên live mới.',
+        );
         if ($request->has('go_live')) {
             $request->merge(['is_live' => '1']);
         }
@@ -235,6 +258,11 @@ class StreamController extends Controller
         return DB::transaction(function () use ($owner, $stream, $request): ?Stream {
             User::query()->whereKey($owner->id)->lockForUpdate()->firstOrFail();
             $lockedStream = Stream::query()->lockForUpdate()->findOrFail($stream->id);
+            abort_if(
+                $lockedStream->status === 'ended',
+                409,
+                'Phiên live đã kết thúc. Hãy tạo một phiên live mới.',
+            );
             $attributes = $this->validatedStream($request, $lockedStream);
             $attributes['status'] = $attributes['is_live']
                 ? 'live'
