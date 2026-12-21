@@ -63,6 +63,18 @@
         slider?.addEventListener('input', () => { output.textContent = Number(slider.value).toFixed(2); });
     });
     document.querySelectorAll('[data-live-studio]').forEach((form) => {
+        const slider = form.querySelector('[name="spam_threshold"]');
+        const output = form.querySelector('[data-threshold-output]');
+        const presetThresholds = { friendly: 0.75, balanced: 0.60, strict: 0.30 };
+        form.querySelectorAll('[name="moderation_profile"]').forEach((radio) => {
+            radio.addEventListener('change', () => {
+                if (!slider) return;
+                slider.value = presetThresholds[radio.value].toFixed(2);
+                if (output) output.textContent = slider.value;
+            });
+        });
+    });
+    document.querySelectorAll('[data-live-studio]').forEach((form) => {
         const preview = form.querySelector('[data-preview]');
         const fileInput = form.querySelector('[name="media_file"]');
         const urlInput = form.querySelector('[name="media_url"]');

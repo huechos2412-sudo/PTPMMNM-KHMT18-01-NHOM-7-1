@@ -77,6 +77,14 @@ VIETNAMESE_INDIRECT_ATTACK_PATTERNS = tuple(
     )
 )
 
+ADULT_CONTENT_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\b(?:porn|porno|pornhub|sex|18\+|nguoi lon)\b",
+        r"\b(?:anh|video|clip)\s+(?:nong|khieu dam|nhay cam)\b",
+    )
+)
+
 
 class ModerateRequest(BaseModel):
     comment_id: int = Field(gt=0)
@@ -89,6 +97,9 @@ class ModerateRequest(BaseModel):
         le=1,
         description="Legacy context only; Laravel applies this threshold to the returned score.",
     )
+    moderation_profile: Literal["friendly", "balanced", "strict"] = Field(default="balanced")
+    audience_rating: Literal["all", "teen", "18+"] = Field(default="all")
+    link_policy: Literal["allow", "review", "block"] = Field(default="allow")
     recent_hashes: List[str] = Field(default_factory=list)
 
     @field_validator("text")
@@ -301,8 +312,18 @@ def repeated_text_score(text: str) -> tuple[float, Optional[str]]:
 def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
     text = payload.text
     normalized = normalize_text(text)
+    folded = fold_vietnamese(text)
     score = 0.05
     reasons = []
+
+    if payload.audience_rating == "all" and any(pattern.search(folded) for pattern in ADULT_CONTENT_PATTERNS):
+        score = 0.90
+        reasons.append("Nội dung 18+ không phù hợp với phòng công khai.")
+    elif payload.audience_rating == "18+" and any(pattern.search(folded) for pattern in ADULT_CONTENT_PATTERNS):
+        score = 0.35
+        reasons.append("Nội dung người lớn được ghi nhận; áp dụng chính sách phòng 18+. ")
+    else:
+        score = 0.05
 
     abuse_score, abuse_reason = vietnamese_abuse_score(text)
     if abuse_score:
@@ -316,8 +337,15 @@ def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
 
     links = URL_PATTERN.findall(text)
     if len(links) == 1:
-        score = max(score, 0.20)
-        reasons.append("External link detected.")
+        if payload.link_policy == "block":
+            score = max(score, 0.90)
+            reasons.append("Link bị chặn theo chính sách của phòng.")
+        elif payload.link_policy == "review":
+            score = max(score, 0.50)
+            reasons.append("External link detected and requires review.")
+        else:
+            score = max(score, 0.20)
+            reasons.append("External link detected.")
     elif len(links) >= 2:
         score = max(score, 0.75)
         reasons.append("Multiple links detected.")

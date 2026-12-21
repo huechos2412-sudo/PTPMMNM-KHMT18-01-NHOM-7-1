@@ -37,6 +37,9 @@ class CommentModerationService
                 'author_id' => $authorId,
                 'text' => $comment->body,
                 'threshold' => (float) $stream->spam_threshold,
+                'moderation_profile' => $stream->moderation_profile,
+                'audience_rating' => $stream->audience_rating,
+                'link_policy' => $stream->link_policy,
                 'recent_hashes' => $recentHashes,
             ]);
         } catch (Throwable $exception) {

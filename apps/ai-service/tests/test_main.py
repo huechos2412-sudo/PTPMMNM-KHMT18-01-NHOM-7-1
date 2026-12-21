@@ -168,6 +168,40 @@ class LocalModerationTests(TestCase):
         self.assertEqual(result.reason, "Multiple links detected.")
         self.assertNotIn("status", result.model_dump())
 
+    def test_link_policies_are_applied_by_room_setting(self):
+        cases = (
+            ("allow", 0.20),
+            ("review", 0.50),
+            ("block", 0.90),
+        )
+        for policy, expected_score in cases:
+            with self.subTest(policy=policy):
+                payload = ModerateRequest(
+                    comment_id=1,
+                    stream_id=1,
+                    text="Xem link này https://example.org",
+                    link_policy=policy,
+                )
+                rules_score, reasons = main.rule_score(payload)
+                self.assertEqual(rules_score, expected_score)
+                self.assertTrue(reasons)
+
+    def test_adult_rating_is_applied_by_room_setting(self):
+        public_room = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            text="Xem clip nhạy cảm",
+            audience_rating="all",
+        )
+        adult_room = ModerateRequest(
+            comment_id=2,
+            stream_id=1,
+            text="Xem clip nhạy cảm",
+            audience_rating="18+",
+        )
+        self.assertGreaterEqual(main.rule_score(public_room)[0], 0.90)
+        self.assertEqual(main.rule_score(adult_room)[0], 0.35)
+
     def test_analysis_label_is_independent_of_room_threshold(self):
         labels = []
         for threshold in (0.2, 0.8):

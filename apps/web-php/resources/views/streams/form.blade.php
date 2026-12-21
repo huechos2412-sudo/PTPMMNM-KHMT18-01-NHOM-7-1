@@ -74,6 +74,26 @@
             <label class="studio-threshold">Ngưỡng chặn spam AI
                 <div><input type="range" name="spam_threshold" min="0" max="1" step="0.01" value="{{ old('spam_threshold', $stream->spam_threshold ?? 0.60) }}"><output data-threshold-output>{{ number_format((float) old('spam_threshold', $stream->spam_threshold ?? 0.60), 2) }}</output></div>
             </label>
+            <fieldset class="category-field">
+                <legend>Mức lọc bình luận</legend>
+                @foreach (['friendly' => 'Thân thiện · 0.75', 'balanced' => 'Trung bình · 0.60', 'strict' => 'Chặt chẽ · 0.30'] as $value => $label)
+                    <label><input type="radio" name="moderation_profile" value="{{ $value }}" @checked(old('moderation_profile', $stream->moderation_profile ?? 'balanced') === $value)><span>{{ $label }}</span></label>
+                @endforeach
+            </fieldset>
+            <label class="field">Đối tượng phòng
+                <select name="audience_rating">
+                    <option value="all" @selected(old('audience_rating', $stream->audience_rating ?? 'all') === 'all')>Mọi độ tuổi</option>
+                    <option value="teen" @selected(old('audience_rating', $stream->audience_rating ?? 'all') === 'teen')>Thanh thiếu niên</option>
+                    <option value="18+" @selected(old('audience_rating', $stream->audience_rating ?? 'all') === '18+')>Người lớn 18+</option>
+                </select>
+            </label>
+            <label class="field">Chính sách gửi link
+                <select name="link_policy">
+                    <option value="allow" @selected(old('link_policy', $stream->link_policy ?? 'allow') === 'allow')>Cho phép</option>
+                    <option value="review" @selected(old('link_policy', $stream->link_policy ?? 'allow') === 'review')>Đưa vào duyệt</option>
+                    <option value="block" @selected(old('link_policy', $stream->link_policy ?? 'allow') === 'block')>Không cho gửi link</option>
+                </select>
+            </label>
             <input type="hidden" name="is_live" value="0">
             <div class="studio-actions">
                 <button class="studio-live-button" type="submit" name="go_live" value="1">Bắt đầu phát trực tiếp</button>

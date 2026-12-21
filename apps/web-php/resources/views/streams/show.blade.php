@@ -157,6 +157,9 @@
                             <input type="hidden" name="description" value="{{ $stream->description }}">
                             <input type="hidden" name="stream_source_url" value="{{ $stream->stream_source_url }}">
                             <input type="hidden" name="is_live" value="{{ $stream->is_live ? 1 : 0 }}">
+                            <input type="hidden" name="moderation_profile" value="{{ $stream->moderation_profile }}">
+                            <input type="hidden" name="audience_rating" value="{{ $stream->audience_rating }}">
+                            <input type="hidden" name="link_policy" value="{{ $stream->link_policy }}">
                             <label class="sr-only" for="spam_threshold">Ngưỡng spam từ 0 đến 1</label>
                             <input class="threshold-slider" id="spam_threshold" name="spam_threshold" type="range" min="0" max="1" step="0.01" value="{{ number_format((float) old('spam_threshold', $stream->spam_threshold), 2, '.', '') }}">
                             <div class="threshold-scale" aria-hidden="true">

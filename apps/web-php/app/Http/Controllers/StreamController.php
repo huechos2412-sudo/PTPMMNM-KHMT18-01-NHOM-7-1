@@ -214,6 +214,9 @@ class StreamController extends Controller
         if ($request->expectsJson()) {
             return response()->json([
                 'spam_threshold' => (float) $stream->spam_threshold,
+                'moderation_profile' => $stream->moderation_profile,
+                'audience_rating' => $stream->audience_rating,
+                'link_policy' => $stream->link_policy,
             ]);
         }
 
@@ -306,7 +309,7 @@ class StreamController extends Controller
     }
 
     /**
-     * @return array{title: string, description: ?string, stream_source_url: string, is_live: bool, spam_threshold: float}
+     * @return array{title: string, description: ?string, stream_source_url: string, is_live: bool, spam_threshold: float, moderation_profile: string, audience_rating: string, link_policy: string}
      */
     private function validatedStream(Request $request, ?Stream $stream = null): array
     {
@@ -321,6 +324,9 @@ class StreamController extends Controller
             'thumbnail' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
             'is_live' => ['sometimes', 'boolean'],
             'spam_threshold' => ['required', 'numeric', 'between:0,1'],
+            'moderation_profile' => ['sometimes', 'in:friendly,balanced,strict'],
+            'audience_rating' => ['sometimes', 'in:all,teen,18+'],
+            'link_policy' => ['sometimes', 'in:allow,review,block'],
         ]);
 
         $mediaType = $validated['media_type'] ?? $stream?->media_type ?? 'video';
@@ -349,6 +355,9 @@ class StreamController extends Controller
             'thumbnail_path' => $thumbnailPath,
             'is_live' => (bool) ($validated['is_live'] ?? false),
             'spam_threshold' => (float) $validated['spam_threshold'],
+            'moderation_profile' => $validated['moderation_profile'] ?? $stream?->moderation_profile ?? 'balanced',
+            'audience_rating' => $validated['audience_rating'] ?? $stream?->audience_rating ?? 'all',
+            'link_policy' => $validated['link_policy'] ?? $stream?->link_policy ?? 'allow',
         ];
     }
 }
