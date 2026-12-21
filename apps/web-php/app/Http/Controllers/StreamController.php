@@ -84,7 +84,7 @@ class StreamController extends Controller
 
         $comments = $stream->comments()
             ->with('user:id,name,role')
-            ->whereIn('status', $visibleStatuses)
+            ->where('status', 'published')
             ->orderByDesc('id')
             ->limit(100)
             ->get()

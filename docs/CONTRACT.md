@@ -104,6 +104,9 @@ The response carries published `comments` and `comment_updates`, scoped
 `moderation_comments` for authorized reviewers, `removed_ids` for hidden
 comments viewers cannot access, `deleted_ids` for soft-deleted comments, and
 the next values for both cursors.
+The chat displays these as two live streams: approved comments and updates go
+to the public chat, while pending or hidden comments go only to the separate
+moderation queue. Once approved, a pending comment appears in public chat.
 Viewers do not receive pending or hidden comment data, including their own
 pending comments, through the page, comment-write response, or polling API.
 

@@ -1153,11 +1153,41 @@ class CorePlatformTest extends TestCase
                 'after_moderation_log_id' => 0,
             ]))
             ->assertOk()
+            ->assertJsonCount(1, 'comments')
             ->assertJsonPath('comments.0.id', $published->id)
             ->assertJsonPath('comments.0.author_badge', 'Chủ kênh')
             ->assertJsonPath('moderation_comments.0.id', $pending->id)
             ->assertJsonPath('moderation_comments.1.id', $hidden->id)
             ->assertJsonCount(0, 'removed_ids');
+    }
+
+    public function test_owner_page_keeps_pending_comments_out_of_the_public_chat_list(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+        Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $viewer->id,
+            'body' => 'This message belongs only in review',
+            'status' => 'pending_review',
+            'moderation_source' => 'ai',
+            'idempotency_key' => 'separate-review-stream',
+        ]);
+
+        $page = $this->actingAs($streamer)->get(route('streams.show', $stream))->assertOk()->getContent();
+        $chatStart = strpos($page, 'id="comment-list"');
+        $chatEnd = strpos($page, 'id="new-messages-button"', $chatStart);
+        $queueStart = strpos($page, 'id="moderation-realtime-list"');
+
+        $this->assertNotFalse($chatStart);
+        $this->assertNotFalse($chatEnd);
+        $this->assertNotFalse($queueStart);
+        $this->assertStringNotContainsString(
+            'This message belongs only in review',
+            substr($page, $chatStart, $chatEnd - $chatStart),
+        );
+        $this->assertGreaterThan($queueStart, strpos($page, 'This message belongs only in review'));
     }
 
     public function test_stream_search_matches_public_comments_but_never_pending_comments(): void

@@ -177,7 +177,7 @@
                 <button class="watch-tab" type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" data-tab="overview">Tổng quan</button>
                 @if ($canInspectModeration)
                     <button class="watch-tab" type="button" role="tab" id="tab-queue" aria-controls="panel-queue" aria-selected="false" data-tab="queue">
-                        Hàng chờ <span class="tab-count">{{ $moderationQueue->count() ?: '' }}</span>
+                        Hàng chờ <span class="tab-count" data-moderation-count>{{ $moderationQueue->where('status', 'pending_review')->count() ?: '' }}</span>
                     </button>
                     <button class="watch-tab" type="button" role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" data-tab="logs">Nhật ký xử lý</button>
                 @endif
@@ -199,7 +199,11 @@
                             <a class="button-link secondary" href="{{ route('moderation.index', ['stream_id' => $stream->id]) }}">Mở bộ lọc hàng chờ</a>
                         @endif
                     </div>
-                    @forelse ($moderationQueue as $comment)
+                    <p class="empty-state" id="moderation-queue-empty" @if ($moderationQueue->isNotEmpty()) hidden @endif>
+                        Không có bình luận trong hàng chờ.
+                    </p>
+                    <div id="moderation-realtime-list" aria-live="polite" aria-relevant="additions text">
+                    @foreach ($moderationQueue as $comment)
                         <article class="moderation-item" data-comment-id="{{ $comment->id }}" data-status="{{ $comment->status }}">
                             <div>
                                 <div class="comment-head">
@@ -220,9 +224,8 @@
                                 </span>
                             </div>
                         </article>
-                    @empty
-                        <p class="empty-state">Không có bình luận trong hàng chờ.</p>
-                    @endforelse
+                    @endforeach
+                    </div>
                 </section>
 
                 <section class="watch-tab-panel moderation-panel" role="tabpanel" id="panel-logs" aria-labelledby="tab-logs" data-panel="logs" hidden>
@@ -256,7 +259,7 @@
             <header class="chat-heading">
                 <div>
                     <h2>Trò chuyện trực tiếp</h2>
-                    <p class="muted">Tin nhắn mới · cập nhật mỗi 4 giây</p>
+                    <p class="muted">Chỉ bình luận đã duyệt · cập nhật mỗi 4 giây</p>
                 </div>
                 <div class="chat-heading-right">
                     <span class="connection-badge is-live" id="live-connection" data-state="{{ $stream->is_live ? 'connecting' : 'disconnected' }}">
@@ -275,14 +278,6 @@
                     <label class="sr-only" for="comment-search">Tìm trong bình luận</label>
                     <input class="chat-search" id="comment-search" type="search" placeholder="Tìm trong chat...">
                     <button class="scroll-toggle" id="scroll-toggle" type="button" aria-pressed="false">Tạm dừng cuộn</button>
-                </div>
-                <div class="filter-chips" role="group" aria-label="Lọc bình luận theo trạng thái">
-                    <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">Tất cả</button>
-                    <button class="filter-chip" type="button" data-filter="published" aria-pressed="false">Đã duyệt</button>
-                    @if ($canInspectModeration)
-                        <button class="filter-chip" type="button" data-filter="pending_review" aria-pressed="false">Chờ duyệt</button>
-                        <button class="filter-chip" type="button" data-filter="hidden" aria-pressed="false">Đã ẩn</button>
-                    @endif
                 </div>
             </div>
 

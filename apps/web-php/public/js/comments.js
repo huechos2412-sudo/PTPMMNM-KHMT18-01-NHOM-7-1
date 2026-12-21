@@ -2,6 +2,7 @@
     const app = document.getElementById('stream-app');
     const list = document.getElementById('comment-list');
     if (!app || !list) return;
+    const moderationList = document.getElementById('moderation-realtime-list');
 
     const canModerate = app.dataset.canModerate === 'true';
     const canManageComments = app.dataset.canManageComments === 'true';
@@ -13,7 +14,6 @@
     let polling = false;
     let pendingKey = null;
     let pendingBody = null;
-    let activeFilter = 'all';
     let searchTerm = '';
     let autoScrollPaused = false;
     let newMessageCount = 0;
@@ -26,9 +26,18 @@
         hidden: 'Đã ẩn',
     };
 
-    function findComment(id) {
-        return [...list.querySelectorAll('[data-comment-id]')]
+    function findComment(id, container = list) {
+        return [...container.querySelectorAll('[data-comment-id]')]
             .find((element) => Number(element.dataset.commentId) === Number(id));
+    }
+
+    function updateModerationQueueState() {
+        if (!moderationList) return;
+        const pendingCount = moderationList.querySelectorAll('[data-status="pending_review"]').length;
+        const count = document.querySelector('[data-moderation-count]');
+        if (count) count.textContent = pendingCount ? String(pendingCount) : '';
+        const empty = document.getElementById('moderation-queue-empty');
+        if (empty) empty.hidden = moderationList.querySelectorAll('[data-comment-id]').length > 0;
     }
 
     function nearBottom() {
@@ -260,7 +269,7 @@
         return `hsl(${Math.abs(hash) % 360} 42% 38%)`;
     }
 
-    function renderComment(comment) {
+    function renderComment(comment, targetList = list) {
         if (comment.status !== 'published' && !canInspect) {
             findComment(comment.id)?.remove();
             updateVisibleComments();
@@ -272,29 +281,37 @@
             return;
         }
 
-        const wasAtBottom = nearBottom();
+        if (comment.status === 'published' && targetList === list) {
+            if (moderationList) findComment(comment.id, moderationList)?.remove();
+            updateModerationQueueState();
+        } else if (targetList !== list) {
+            findComment(comment.id, list)?.remove();
+            updateVisibleComments();
+        }
+
+        const wasAtBottom = targetList === list && nearBottom();
         if (
             activeActionMenu
             && Number(activeActionMenu.trigger.closest('[data-comment-id]')?.dataset.commentId) === Number(comment.id)
         ) {
             closeActionMenu();
         }
-        const previousScrollTop = list.scrollTop;
-        const previousScrollHeight = list.scrollHeight;
-        let element = findComment(comment.id);
+        const previousScrollTop = targetList.scrollTop;
+        const previousScrollHeight = targetList.scrollHeight;
+        let element = findComment(comment.id, targetList);
         const isNew = !element;
         let insertedBefore = false;
         if (!element) {
             element = document.createElement('article');
-            element.className = 'comment';
+            element.className = targetList === list ? 'comment' : 'moderation-item';
             element.dataset.commentId = String(comment.id);
-            const nextComment = [...list.querySelectorAll('[data-comment-id]')]
+            const nextComment = [...targetList.querySelectorAll('[data-comment-id]')]
                 .find((item) => Number(item.dataset.commentId) > Number(comment.id));
             if (nextComment) {
                 insertedBefore = true;
-                list.insertBefore(element, nextComment);
+                targetList.insertBefore(element, nextComment);
             } else {
-                list.append(element);
+                targetList.append(element);
             }
         }
 
@@ -331,11 +348,16 @@
         }
         const actionMenu = createCommentActionMenu(comment);
         if (actionMenu) head.append(actionMenu);
-        element.append(head);
+        const contentParent = targetList === list ? element : document.createElement('div');
+        if (targetList !== list) {
+            contentParent.className = 'moderation-content';
+            element.append(contentParent);
+        }
+        contentParent.append(head);
 
         const content = document.createElement('p');
         content.textContent = comment.body || '';
-        element.append(content);
+        contentParent.append(content);
 
         if (comment.created_at) {
             const time = document.createElement('time');
@@ -344,17 +366,21 @@
                 hour: '2-digit',
                 minute: '2-digit',
             });
-            element.append(time);
+            contentParent.append(time);
         }
 
-        applyFilters();
-        updateVisibleComments();
+        if (targetList === list) {
+            applyFilters();
+            updateVisibleComments();
+        } else {
+            updateModerationQueueState();
+        }
         if (wasAtBottom && !autoScrollPaused) {
             list.scrollTop = list.scrollHeight;
             newMessageCount = 0;
             updateNewMessagesButton();
         } else if (isNew && insertedBefore) {
-            list.scrollTop = previousScrollTop + (list.scrollHeight - previousScrollHeight);
+            targetList.scrollTop = previousScrollTop + (targetList.scrollHeight - previousScrollHeight);
         } else if (isNew && comment.status === 'published' && !element.hidden) {
             newMessageCount += 1;
             updateNewMessagesButton();
@@ -377,6 +403,7 @@
                 element.remove();
                 list.scrollTop = Math.max(0, list.scrollTop - adjustment);
                 updateVisibleComments();
+                updateModerationQueueState();
             }, 150);
         });
     }
@@ -418,10 +445,12 @@
     function setCommentStatus(id, status) {
         const elements = [...app.querySelectorAll('[data-comment-id]')]
             .filter((element) => Number(element.dataset.commentId) === Number(id));
-        const willLeaveFilter = activeFilter !== 'all' && activeFilter !== status;
-        const adjustment = willLeaveFilter ? scrollCompensationFor(elements) : 0;
         elements.forEach((element) => {
             if (status === 'published' && element.classList.contains('moderation-item')) {
+                element.remove();
+                return;
+            }
+            if (status === 'hidden' && !element.classList.contains('moderation-item')) {
                 element.remove();
                 return;
             }
@@ -433,7 +462,7 @@
             });
         });
         applyFilters();
-        if (adjustment) list.scrollTop = Math.max(0, list.scrollTop - adjustment);
+        updateModerationQueueState();
     }
 
     function updateVisibleComments() {
@@ -457,10 +486,9 @@
 
     function applyFilters() {
         list.querySelectorAll('[data-comment-id]').forEach((comment) => {
-            const matchesStatus = activeFilter === 'all' || comment.dataset.status === activeFilter;
             const matchesSearch = !searchTerm || comment.textContent.toLocaleLowerCase('vi')
                 .includes(searchTerm.toLocaleLowerCase('vi'));
-            comment.hidden = !(matchesStatus && matchesSearch);
+            comment.hidden = !matchesSearch;
         });
         updateVisibleComments();
     }
@@ -482,7 +510,9 @@
             const data = await response.json();
             data.comments.forEach(renderComment);
             data.comment_updates.forEach(renderComment);
-            data.moderation_comments.forEach(renderComment);
+            data.moderation_comments.forEach((comment) => {
+                if (moderationList) renderComment(comment, moderationList);
+            });
             data.removed_ids.forEach(removeComment);
             (data.deleted_ids || []).forEach(removeComment);
             afterId = Math.max(afterId, Number(data.next_after_id || afterId));
@@ -494,6 +524,7 @@
             app.dataset.moderationCursor = String(moderationCursor);
             setConnection('connected', 'Kết nối ổn định');
             updateVisibleComments();
+            updateModerationQueueState();
         } catch {
             setConnection('disconnected', 'Mất kết nối');
             const feedback = document.getElementById('comment-feedback');
@@ -556,13 +587,19 @@
                 throw new Error(data.errors?.body?.[0] || data.message || 'Không thể gửi bình luận.');
             }
 
-            if (data.comment) renderComment(data.comment);
+            if (data.comment) {
+                const targetList = data.comment.status !== 'published' && moderationList
+                    ? moderationList
+                    : list;
+                renderComment(data.comment, targetList);
+            }
             input.value = '';
             pendingKey = null;
             pendingBody = null;
-            feedback.textContent = data.comment
+            feedback.textContent = data.comment?.status === 'published'
                 ? 'Bình luận đã được đăng.'
-                : (data.message || 'Bình luận đã được tiếp nhận.');
+                : (data.comment ? 'Bình luận đã chuyển vào hàng chờ kiểm duyệt.' :
+                    (data.message || 'Bình luận đã được tiếp nhận.'));
             if (data.moderation_fallback) {
                 feedback.textContent = 'AI chưa phản hồi; bình luận được giữ để kiểm duyệt thủ công.';
                 showToast('Dịch vụ AI đang gián đoạn. Bình luận đã được chuyển sang hàng chờ kiểm duyệt.', 'error');
@@ -572,16 +609,6 @@
         } finally {
             button.disabled = false;
         }
-    });
-
-    document.querySelectorAll('.filter-chip').forEach((chip) => {
-        chip.addEventListener('click', () => {
-            activeFilter = chip.dataset.filter;
-            document.querySelectorAll('.filter-chip').forEach((item) => {
-                item.setAttribute('aria-pressed', String(item === chip));
-            });
-            applyFilters();
-        });
     });
 
     document.getElementById('comment-search')?.addEventListener('input', (event) => {
