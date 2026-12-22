@@ -15,6 +15,7 @@ Request:
   "streamer_name": "Tên người livestream",
   "text": "Bình luận cần kiểm duyệt",
   "threshold": 0.6,
+  "repeat_count": 1,
   "recent_hashes": ["sha256:4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"]
 }
 ```
@@ -23,6 +24,11 @@ Request:
 for comments submitted by an external API client. `streamer_name` identifies
 the person currently livestreaming and is optional for older clients.
 `recent_hashes` contains hashes only, never raw recent comment text.
+`repeat_count` is the number of previous comments by the same authenticated
+author in the same stream with the exact same body. A count of one or more
+forces the AI to classify the comment as repeated spam. Laravel sends the
+second identical comment to review as warning 1 and automatically blocks the
+viewer when the third identical comment is received.
 `threshold` is included as analysis context for older service versions; the AI
 service must not choose a database status.
 

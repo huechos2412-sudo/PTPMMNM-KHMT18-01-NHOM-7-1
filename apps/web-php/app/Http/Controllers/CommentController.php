@@ -59,23 +59,37 @@ class CommentController extends Controller
             ], 409);
         }
 
+        $moderationOutcome = null;
         if ($comment->wasRecentlyCreated) {
-            $commentModeration->moderate($comment, $stream, $request->user()->id, $moderationClient);
+            $moderationOutcome = $commentModeration->moderate(
+                $comment,
+                $stream,
+                $request->user()->id,
+                $moderationClient,
+            );
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
         $comment = $comment->fresh('user:id,name,role');
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
-        $autoBlocked = $wasRecentlyCreated && $stream->isBlockedFor($request->user());
+        $autoBlocked = $moderationOutcome?->autoBlocked ?? false;
+        $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
+        $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
-            'message' => $autoBlocked
-                ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
-                : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'),
+            'message' => $repeatSpamBlocked
+                ? 'Bạn đã gửi bình luận giống nhau 3 lần. Bạn đã bị chặn khỏi kênh này.'
+                : ($autoBlocked
+                    ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
+                    : ($repeatSpamWarning
+                        ? 'Bạn đã gửi bình luận giống nhau 2 lần. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ chặn bạn khỏi kênh.'
+                        : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'))),
+            'spam_warning' => $repeatSpamWarning,
+            'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
             'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',

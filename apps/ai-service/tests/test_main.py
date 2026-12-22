@@ -245,6 +245,49 @@ class LocalModerationTests(TestCase):
         self.assertEqual(result.reason, "Multiple links detected.")
         self.assertNotIn("status", result.model_dump())
 
+    def test_short_duplicate_normal_comment_is_not_treated_as_spam(self):
+        text = "hello"
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            text=text,
+            recent_hashes=[main.text_hash(text)],
+        )
+
+        score, reasons = main.rule_score(payload)
+
+        self.assertEqual(score, 0.05)
+        self.assertNotIn("Duplicate of a recent comment.", reasons)
+
+    def test_repeat_count_marks_second_and_third_identical_comment_as_spam(self):
+        for repeat_count in (1, 2):
+            with self.subTest(repeat_count=repeat_count):
+                payload = ModerateRequest(
+                    comment_id=1,
+                    stream_id=1,
+                    text="hello",
+                    repeat_count=repeat_count,
+                )
+
+                score, reasons = main.rule_score(payload)
+
+                self.assertEqual(score, 0.90)
+                self.assertIn("Repeated identical comment detected.", reasons)
+
+    def test_substantial_duplicate_comment_remains_spam(self):
+        text = "This is a normal but repeated stream comment."
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            text=text,
+            recent_hashes=[main.text_hash(text)],
+        )
+
+        score, reasons = main.rule_score(payload)
+
+        self.assertEqual(score, 0.90)
+        self.assertIn("Duplicate of a recent comment.", reasons)
+
     def test_link_policies_are_applied_by_room_setting(self):
         cases = (
             ("allow", 0.20),

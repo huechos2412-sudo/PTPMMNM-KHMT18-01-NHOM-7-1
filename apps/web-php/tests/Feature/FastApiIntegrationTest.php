@@ -77,7 +77,7 @@ class FastApiIntegrationTest extends TestCase
     }
 
     /**
-     * @return array{comment_id: int, stream_id: int, author_id: ?int, streamer_name: string, text: string, threshold: float, recent_hashes: list<string>}
+     * @return array{comment_id: int, stream_id: int, author_id: ?int, streamer_name: string, text: string, threshold: float, recent_hashes: list<string>, repeat_count: int}
      */
     private function payload(): array
     {
@@ -89,6 +89,7 @@ class FastApiIntegrationTest extends TestCase
             'text' => 'Claim your free reward at https://spam.example/a and https://spam.example/b',
             'threshold' => 0.6,
             'recent_hashes' => [],
+            'repeat_count' => 0,
         ];
     }
 }

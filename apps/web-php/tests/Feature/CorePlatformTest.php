@@ -465,6 +465,73 @@ class CorePlatformTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_repeated_identical_comment_warns_once_then_blocks_on_third_send(): void
+    {
+        $expectedRepeatCounts = [0, 1, 2];
+        $requestIndex = 0;
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => function ($request) use (&$requestIndex, $expectedRepeatCounts) {
+                $this->assertSame($expectedRepeatCounts[$requestIndex], $request['repeat_count']);
+                $requestIndex++;
+
+                return Http::response([
+                    'spam_score' => $request['repeat_count'] >= 1 ? 0.90 : 0.05,
+                    'targeted_abuse_score' => 0.0,
+                    'label' => $request['repeat_count'] >= 1 ? 'spam' : 'normal',
+                    'reason' => $request['repeat_count'] >= 1
+                        ? 'Repeated identical comment detected.'
+                        : null,
+                ], 200);
+            },
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'repeat-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'hello'])
+            ->assertCreated()
+            ->assertJsonPath('comment.body', 'hello')
+            ->assertJsonPath('spam_warning', false)
+            ->assertJsonPath('auto_blocked', false);
+
+        $this->withHeader('Idempotency-Key', 'repeat-2')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'hello'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('spam_warning', true)
+            ->assertJsonPath('repeat_count', 2)
+            ->assertJsonPath('auto_blocked', false)
+            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 2 lần. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ chặn bạn khỏi kênh.');
+
+        $this->withHeader('Idempotency-Key', 'repeat-3')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'hello'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('spam_warning', false)
+            ->assertJsonPath('repeat_count', 3)
+            ->assertJsonPath('auto_blocked', true)
+            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 3 lần. Bạn đã bị chặn khỏi kênh này.');
+
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+        ]);
+        $this->assertDatabaseHas('moderation_logs', [
+            'action' => 'repeat_spam_warning',
+            'new_reason' => 'AI phát hiện bình luận giống nhau được gửi lần thứ 2; cảnh báo lần 1.',
+        ]);
+        $this->assertDatabaseHas('moderation_logs', [
+            'action' => 'auto_block',
+            'new_reason' => 'AI phát hiện bình luận giống nhau được gửi 3 lần; tự động chặn khỏi kênh.',
+        ]);
+        $this->actingAs($viewer)
+            ->getJson(route('streams.comments.poll', $stream))
+            ->assertForbidden();
+    }
+
     public function test_obvious_spam_is_held_by_ai_then_hidden_by_moderator_with_both_audit_logs(): void
     {
         $this->fakeModerationService();
