@@ -67,7 +67,7 @@ $response.comment.status
 The FastAPI multiple-link rule returns a high score without waiting for Ollama;
 Laravel should save this comment as `pending_review`, with
 `moderation_source=ai` and a single `ai_moderate` log. FastAPI returns only
-`spam_score`, `targeted_abuse_score`, `label`, and `reason`; Laravel applies
+`spam_score`, `label`, and `reason`; Laravel applies
 the room threshold and never lets the AI set `hidden`. Send the exact same request again with the same
 `$key`; it should return `duplicate: true`. Reuse the key with a different body
 and expect HTTP 409. These retries must not add another comment or moderation

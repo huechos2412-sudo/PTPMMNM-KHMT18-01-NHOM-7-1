@@ -1,3 +1,10 @@
+import {
+    getCommentMutationId,
+    getExponentialBackoffDelay,
+    getPollingDelay,
+    reconcileCommentNode,
+} from './chat-optimistic.js';
+
 (() => {
     const app = document.getElementById('stream-app');
     const list = document.getElementById('comment-list');
@@ -15,11 +22,20 @@
     let pollTimer = null;
     let pendingKey = null;
     let pendingBody = null;
+    let pendingTempId = null;
     let searchTerm = '';
     let autoScrollPaused = false;
     let newMessageCount = 0;
     let lastFocusedElement = null;
     let activeActionMenu = null;
+    let pushConnected = false;
+    let pushAbortController = null;
+    let pushPollRequested = false;
+    let pushFlushTimer = null;
+    let pushRetryCount = 0;
+    let pollFailureCount = 0;
+    const queuedPushEvents = [];
+    const clientTempIdsByCommentId = new Map();
 
     const statusLabels = {
         published: 'Đã duyệt',
@@ -53,12 +69,53 @@
         if (text) text.textContent = label;
     }
 
+    function findOptimisticComment(tempId) {
+        return [...app.querySelectorAll('[data-client-temp-id]')]
+            .find((element) => element.dataset.clientTempId === tempId);
+    }
+
+    function removeOptimisticComment(tempId) {
+        findOptimisticComment(tempId)?.remove();
+        updateVisibleComments();
+    }
+
+    function renderOptimisticComment(tempId, body) {
+        removeOptimisticComment(tempId);
+        const wasAtBottom = nearBottom();
+        const article = document.createElement('article');
+        article.className = 'comment is-optimistic';
+        article.dataset.clientTempId = tempId;
+
+        const head = document.createElement('div');
+        head.className = 'comment-head';
+        const author = document.createElement('strong');
+        author.className = 'comment-author';
+        author.textContent = 'Bạn';
+        const state = document.createElement('span');
+        state.className = 'comment-send-state';
+        state.textContent = 'Đang gửi...';
+        head.append(author, state);
+
+        const content = document.createElement('p');
+        content.textContent = body;
+        article.append(head, content);
+        list.append(article);
+        applyFilters();
+        if (wasAtBottom && !autoScrollPaused) {
+            list.scrollTop = list.scrollHeight;
+        } else {
+            newMessageCount += 1;
+            updateNewMessagesButton();
+        }
+    }
+
     function addActionForm(parent, commentId, action, label, danger = false) {
         const form = document.createElement('form');
         form.method = 'POST';
         const url = new URL(`${app.dataset.moderationBase}/${commentId}/${action}`, window.location.origin);
         url.searchParams.set('stream_id', app.dataset.streamId);
         form.action = url.toString();
+        form.dataset.mutationCommentId = String(commentId);
         form.dataset.preserveTab = '';
         form.dataset.commentMutation = action;
         form.setAttribute('role', 'none');
@@ -96,6 +153,7 @@
         const form = document.createElement('form');
         form.method = 'POST';
         form.setAttribute('role', 'none');
+        form.dataset.mutationCommentId = String(commentId);
         form.dataset.preserveTab = '';
         form.dataset.commentMutation = action;
         if (action === 'delete') form.dataset.confirmDelete = '';
@@ -300,6 +358,13 @@
         const previousScrollTop = targetList.scrollTop;
         const previousScrollHeight = targetList.scrollHeight;
         let element = findComment(comment.id, targetList);
+        const clientTempId = clientTempIdsByCommentId.get(String(comment.id));
+        const optimisticElement = clientTempId ? findOptimisticComment(clientTempId) : null;
+        if (element || optimisticElement) {
+            element = reconcileCommentNode(element, optimisticElement, comment.id);
+            if (element.parentElement !== targetList) targetList.append(element);
+            clientTempIdsByCommentId.delete(String(comment.id));
+        }
         const isNew = !element;
         let insertedBefore = false;
         if (!element) {
@@ -494,9 +559,18 @@
         updateVisibleComments();
     }
 
+    function retryAfterMilliseconds(value) {
+        if (!value) return 0;
+        const seconds = Number(value);
+        if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+        const timestamp = Date.parse(value);
+        return Number.isNaN(timestamp) ? 0 : Math.max(0, timestamp - Date.now());
+    }
+
     async function poll() {
         if (polling) return;
         polling = true;
+        let retryDelayMs = 0;
         try {
             const url = new URL(app.dataset.pollUrl, window.location.origin);
             url.searchParams.set('after_id', String(afterId));
@@ -506,9 +580,25 @@
                 credentials: 'same-origin',
                 cache: 'no-store',
             });
-            if (!response.ok) throw new Error('Không thể tải bình luận mới.');
+            if (!response.ok) {
+                const error = new Error('Comment polling request failed.');
+                error.httpStatus = response.status;
+                error.retryAfterMs = retryAfterMilliseconds(response.headers.get('Retry-After'));
+                throw error;
+            }
 
             const data = await response.json();
+            if (
+                !data
+                || !Array.isArray(data.comments)
+                || !Array.isArray(data.comment_updates)
+                || !Array.isArray(data.moderation_comments)
+                || !Array.isArray(data.removed_ids)
+            ) {
+                const error = new Error('Comment polling response is invalid.');
+                error.code = 'invalid_response';
+                throw error;
+            }
             data.comments.forEach(renderComment);
             data.comment_updates.forEach(renderComment);
             data.moderation_comments.forEach((comment) => {
@@ -523,22 +613,208 @@
             );
             app.dataset.afterId = String(afterId);
             app.dataset.moderationCursor = String(moderationCursor);
-            setConnection('connected', 'Kết nối ổn định');
+            pollFailureCount = 0;
+            const pollFeedback = document.getElementById('chat-poll-feedback');
+            if (pollFeedback) {
+                pollFeedback.hidden = true;
+                pollFeedback.textContent = '';
+                pollFeedback.removeAttribute('title');
+            }
+            setConnection('connected', pushConnected ? 'Chat realtime' : 'Kết nối ổn định');
             updateVisibleComments();
             updateModerationQueueState();
-        } catch {
-            setConnection('disconnected', 'Mất kết nối');
-            const feedback = document.getElementById('comment-feedback');
-            if (feedback) feedback.textContent = 'Mất kết nối tạm thời. Đang thử lại...';
+        } catch (error) {
+            pollFailureCount = Math.min(5, pollFailureCount + 1);
+            retryDelayMs = Math.min(
+                30000,
+                Math.max(
+                    getExponentialBackoffDelay(pollFailureCount),
+                    Number(error.retryAfterMs) || 0,
+                ),
+            );
+            const errorCode = Number.isInteger(error.httpStatus)
+                ? String(error.httpStatus)
+                : (error.code === 'invalid_response'
+                    ? 'data'
+                    : (error instanceof TypeError ? 'offline' : 'error'));
+            const retrySeconds = Math.max(1, Math.ceil(retryDelayMs / 1000));
+            const pollFeedback = document.getElementById('chat-poll-feedback');
+            if (pollFeedback) {
+                pollFeedback.textContent = `${errorCode} · ${retrySeconds}s`;
+                pollFeedback.title = `Không đồng bộ được bình luận (${errorCode}); thử lại sau ${retrySeconds} giây.`;
+                pollFeedback.hidden = false;
+            }
+            setConnection('disconnected', 'Đang đồng bộ lại');
         } finally {
             polling = false;
-            pollTimer = window.setTimeout(poll, document.hidden ? 4000 : 1000);
+            const delay = pollFailureCount > 0
+                ? (retryDelayMs || getExponentialBackoffDelay(pollFailureCount))
+                : (pushPollRequested ? 0 : getPollingDelay(pushConnected, document.hidden));
+            pushPollRequested = false;
+            pollTimer = window.setTimeout(poll, delay);
+        }
+    }
+
+    function requestPoll() {
+        if (polling) {
+            pushPollRequested = true;
+            return;
+        }
+        window.clearTimeout(pollTimer);
+        pollTimer = window.setTimeout(poll, 0);
+    }
+
+    function handlePushEvent(eventName, data) {
+        if (Number(data.stream_id) !== Number(app.dataset.streamId)) return;
+        if (eventName === 'resync_required') {
+            requestPoll();
+            return;
+        }
+
+        queuedPushEvents.push({ eventName, data });
+        if (pushFlushTimer !== null) return;
+        pushFlushTimer = window.setTimeout(() => {
+            pushFlushTimer = null;
+            queuedPushEvents.splice(0).forEach(({ eventName: queuedName, data: queuedData }) => {
+                if (queuedData.comment_id && queuedData.client_temp_id) {
+                    clientTempIdsByCommentId.set(String(queuedData.comment_id), queuedData.client_temp_id);
+                }
+                if (
+                    queuedData.client_temp_id
+                    && queuedData.status === 'pending_review'
+                    && !canInspect
+                ) {
+                    removeOptimisticComment(queuedData.client_temp_id);
+                    clientTempIdsByCommentId.delete(String(queuedData.comment_id));
+                    const feedback = document.getElementById('comment-feedback');
+                    if (feedback) feedback.textContent = 'Bình luận đã được tiếp nhận và đang chờ kiểm duyệt.';
+                }
+                if (queuedName === 'stream.status_changed') {
+                    const livePill = document.querySelector('.live-pill');
+                    if (livePill && queuedData.stream_status) {
+                        livePill.textContent = queuedData.stream_status === 'live' ? 'TRỰC TIẾP' : 'ĐÃ KẾT THÚC';
+                        livePill.classList.toggle('is-live', queuedData.stream_status === 'live');
+                    }
+                }
+            });
+            requestPoll();
+        }, 80);
+    }
+
+    function parseSseFrame(frame) {
+        let eventName = 'message';
+        const dataLines = [];
+        frame.split('\n').forEach((line) => {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        });
+        if (!dataLines.length) return;
+        try {
+            handlePushEvent(eventName, JSON.parse(dataLines.join('\n')));
+        } catch {
+            requestPoll();
+        }
+    }
+
+    async function refreshPushToken() {
+        const response = await fetch(app.dataset.pushTokenUrl, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+        });
+        if (!response.ok) {
+            const error = new Error('Push token refresh failed.');
+            error.httpStatus = response.status;
+            throw error;
+        }
+        const settings = await response.json();
+        if (!settings.url || !settings.token) throw new Error('Kênh realtime chưa được cấu hình.');
+        app.dataset.pushUrl = settings.url;
+        app.dataset.pushToken = settings.token;
+    }
+
+    async function connectPush() {
+        if (!app.dataset.pushUrl || !app.dataset.pushToken) return;
+
+        while (true) {
+            const controller = new AbortController();
+            let pushFailureCode = 'offline';
+            pushAbortController = controller;
+            try {
+                const response = await fetch(app.dataset.pushUrl, {
+                    headers: {
+                        Accept: 'text/event-stream',
+                        Authorization: `Bearer ${app.dataset.pushToken}`,
+                    },
+                    cache: 'no-store',
+                    signal: controller.signal,
+                });
+                if (response.status === 401) {
+                    await refreshPushToken();
+                    const error = new Error('Push token refreshed.');
+                    error.httpStatus = 401;
+                    throw error;
+                }
+                if (response.status === 403) {
+                    pushFailureCode = '403';
+                    return;
+                }
+                if (!response.ok || !response.body) {
+                    const error = new Error('Push stream unavailable.');
+                    error.httpStatus = response.status;
+                    throw error;
+                }
+
+                pushConnected = true;
+                pushRetryCount = 0;
+                setConnection('connected', 'Chat realtime');
+                requestPoll();
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+                    let frameEnd = buffer.indexOf('\n\n');
+                    while (frameEnd !== -1) {
+                        parseSseFrame(buffer.slice(0, frameEnd));
+                        buffer = buffer.slice(frameEnd + 2);
+                        frameEnd = buffer.indexOf('\n\n');
+                    }
+                }
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                if (error.name === 'AbortError') return;
+                pushFailureCode = Number.isInteger(error.httpStatus)
+                    ? String(error.httpStatus)
+                    : 'offline';
+            } finally {
+                if (pushAbortController === controller) pushAbortController = null;
+                pushConnected = false;
+                setConnection('disconnected', `Push ${pushFailureCode} · polling`);
+                requestPoll();
+            }
+
+            pushRetryCount = Math.min(5, pushRetryCount + 1);
+            await new Promise((resolve) => window.setTimeout(
+                resolve,
+                getExponentialBackoffDelay(pushRetryCount),
+            ));
         }
     }
 
     function createIdempotencyKey() {
         if (window.crypto?.randomUUID) return window.crypto.randomUUID();
         return `lg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    function createClientTempId() {
+        if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
+            const random = Math.random() * 16 | 0;
+            return (character === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
+        });
     }
 
     function showToast(message, type = 'success') {
@@ -548,6 +824,26 @@
         toast.textContent = message;
         document.querySelector('.site-main')?.append(toast);
         window.setTimeout(() => toast.remove(), 6500);
+    }
+
+    function commentRequestErrorMessage(error) {
+        const status = error.httpStatus;
+        if (status === 401) return '401 · Phiên đăng nhập hết hạn. Hãy đăng nhập lại.';
+        if (status === 403) return '403 · Bạn không có quyền gửi bình luận trong phòng này.';
+        if (status === 419) return '419 · Phiên bảo mật hết hạn. Hãy tải lại trang.';
+        if (status === 422) return `422 · ${error.validationMessage || 'Nội dung bình luận không hợp lệ.'}`;
+        if (status === 429) {
+            const retrySeconds = Math.max(1, Math.ceil((Number(error.retryAfterMs) || 0) / 1000));
+            return `429 · Gửi quá nhanh. Thử lại sau ${retrySeconds}s.`;
+        }
+        if (Number.isInteger(status) && status >= 500) {
+            return `${status} · Máy chủ lỗi. Bình luận đã được khôi phục; hãy thử lại.`;
+        }
+        if (Number.isInteger(status)) return `HTTP ${status} · Không thể gửi bình luận.`;
+        if (error instanceof TypeError || navigator.onLine === false) {
+            return 'offline · Không kết nối được. Bình luận đã được khôi phục.';
+        }
+        return 'Lỗi · Không thể gửi bình luận. Hãy thử lại.';
     }
 
     document.getElementById('comment-form')?.addEventListener('submit', async (event) => {
@@ -568,9 +864,13 @@
         button.disabled = true;
         feedback.textContent = 'Đang gửi bình luận...';
         if (pendingBody !== body) {
+            if (pendingTempId) removeOptimisticComment(pendingTempId);
             pendingBody = body;
             pendingKey = customKey || createIdempotencyKey();
+            pendingTempId = createClientTempId();
         }
+        const clientTempId = pendingTempId;
+        renderOptimisticComment(clientTempId, body);
 
         try {
             const response = await fetch(app.dataset.storeUrl, {
@@ -582,22 +882,31 @@
                     'X-CSRF-TOKEN': csrf,
                     'Idempotency-Key': pendingKey,
                 },
-                body: JSON.stringify({ body }),
+                body: JSON.stringify({ body, client_temp_id: clientTempId }),
             });
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
             if (!response.ok) {
-                throw new Error(data.errors?.body?.[0] || data.message || 'Không thể gửi bình luận.');
+                const error = new Error();
+                error.httpStatus = response.status;
+                error.retryAfterMs = retryAfterMilliseconds(response.headers.get('Retry-After'))
+                    || (Number(data?.retry_after) > 0 ? Number(data.retry_after) * 1000 : 0);
+                error.validationMessage = data?.errors?.body?.[0] || '';
+                throw error;
             }
 
             if (data.comment) {
+                clientTempIdsByCommentId.set(String(data.comment.id), clientTempId);
                 const targetList = data.comment.status !== 'published' && moderationList
                     ? moderationList
                     : list;
                 renderComment(data.comment, targetList);
+            } else {
+                removeOptimisticComment(clientTempId);
             }
             input.value = '';
             pendingKey = null;
             pendingBody = null;
+            pendingTempId = null;
             feedback.textContent = data.comment?.status === 'published'
                 ? 'Bình luận đã được đăng.'
                 : (data.comment ? 'Bình luận đã chuyển vào hàng chờ kiểm duyệt.' :
@@ -607,7 +916,9 @@
                 showToast('Dịch vụ AI đang gián đoạn. Bình luận đã được chuyển sang hàng chờ kiểm duyệt.', 'error');
             }
         } catch (error) {
-            feedback.textContent = error.message || 'Không thể gửi bình luận. Hãy thử lại.';
+            removeOptimisticComment(clientTempId);
+            feedback.textContent = commentRequestErrorMessage(error);
+            showToast(feedback.textContent, 'error');
         } finally {
             button.disabled = false;
         }
@@ -783,6 +1094,14 @@
                 const reason = document.createElement('p');
                 reason.textContent = log.display_reason || log.new_reason || log.old_reason || 'Không có lý do được ghi trong nhật ký này.';
                 item.append(reason);
+                if (log.metadata?.applied_threshold !== undefined) {
+                    const threshold = document.createElement('p');
+                    const score = log.metadata.spam_score === null
+                        ? '—'
+                        : Number(log.metadata.spam_score).toFixed(2);
+                    threshold.textContent = `Score ${score} · Ngưỡng ${Number(log.metadata.applied_threshold).toFixed(2)} · ${log.metadata.threshold_level || '—'} · ${log.metadata.source || '—'}`;
+                    item.append(threshold);
+                }
                 const time = document.createElement('time');
                 time.textContent = log.created_at ? new Date(log.created_at).toLocaleString('vi-VN') : '';
                 item.append(time);
@@ -861,11 +1180,11 @@
         const form = event.target.closest('form[data-comment-mutation]');
         if (!form || event.defaultPrevented) return;
 
-        event.preventDefault();
         const action = form.dataset.commentMutation;
-        const commentId = Number(form.closest('[data-comment-id]')?.dataset.commentId);
+        const commentId = getCommentMutationId(form);
         const submitter = event.submitter || form.querySelector('button[type="submit"]');
-        if (!Number.isInteger(commentId) || commentId < 1 || submitter?.disabled) return;
+        if (commentId === null || submitter?.disabled) return;
+        event.preventDefault();
 
         const focusTriggerId = activeActionMenu?.trigger.id
             || form.closest('[data-comment-action-wrap]')?.querySelector('[data-comment-menu-trigger]')?.id;
@@ -1058,6 +1377,13 @@
         if (!document.hidden) {
             window.clearTimeout(pollTimer);
             poll();
+            if (app.dataset.pushUrl && app.dataset.pushToken) {
+                connectPush();
+            }
+            window.addEventListener('beforeunload', () => {
+                pushAbortController?.abort();
+                window.clearTimeout(pushFlushTimer);
+            }, { once: true });
         }
     });
     poll();

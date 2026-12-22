@@ -18,12 +18,16 @@ class ModerationLog extends Model
         'new_status',
         'old_reason',
         'new_reason',
+        'metadata',
         'created_at',
     ];
 
     protected function casts(): array
     {
-        return ['created_at' => 'datetime'];
+        return [
+            'created_at' => 'datetime',
+            'metadata' => 'array',
+        ];
     }
 
     public function comment(): BelongsTo

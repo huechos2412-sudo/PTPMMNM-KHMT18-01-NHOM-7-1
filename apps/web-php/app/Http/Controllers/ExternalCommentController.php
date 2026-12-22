@@ -6,6 +6,7 @@ use App\Contracts\ModerationClientInterface;
 use App\Models\ApiClient;
 use App\Models\Comment;
 use App\Models\Stream;
+use App\Services\ChatPushService;
 use App\Services\CommentModerationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,7 @@ class ExternalCommentController extends Controller
         Request $request,
         ModerationClientInterface $moderationClient,
         CommentModerationService $commentModeration,
+        ChatPushService $chatPush,
     ): JsonResponse {
         $rawApiKey = $request->header('X-API-Key');
         if (! is_string($rawApiKey) || $rawApiKey === '') {
@@ -70,6 +72,7 @@ class ExternalCommentController extends Controller
         $created = $comment->wasRecentlyCreated;
         if ($created) {
             $commentModeration->moderate($comment, $stream, null, $moderationClient);
+            $chatPush->publishCommentCreated($stream, $comment->fresh());
         }
 
         $comment->refresh();

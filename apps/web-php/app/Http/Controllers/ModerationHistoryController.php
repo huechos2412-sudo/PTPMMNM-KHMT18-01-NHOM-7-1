@@ -30,6 +30,7 @@ class ModerationHistoryController extends Controller
                 'new_status' => $log->new_status,
                 'old_reason' => $log->old_reason,
                 'new_reason' => $log->new_reason,
+                'metadata' => $log->metadata,
                 'display_reason' => $log->new_reason ?: ($log->old_reason ?: 'Không có lý do được ghi trong nhật ký này.'),
                 'actor' => $log->actor?->name ?? 'Tài khoản đã xóa',
                 'created_at' => $log->created_at?->toIso8601String(),
@@ -40,12 +41,12 @@ class ModerationHistoryController extends Controller
                 'id' => $comment->id,
                 'status' => $comment->status,
                 'spam_score' => $comment->spam_score,
-                'moderation_reason' => null,
+                'moderation_reason' => $comment->moderationLogs()->latest('id')->value('new_reason'),
             ],
             'logs' => $logs,
             'reason_note' => $logs->isEmpty()
-                ? 'Chưa có nhật ký moderation; AI reason không được lưu trong schema hiện tại.'
-                : 'Schema hiện tại lưu lý do thao tác trong moderation_logs, chưa có cột riêng cho AI reason.',
+                ? 'Chưa có nhật ký moderation cho bình luận này.'
+                : 'Nhật ký AI chứa điểm, ngưỡng, mức lọc và nguồn quyết định trong metadata.',
         ]);
     }
 }

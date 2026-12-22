@@ -6,6 +6,8 @@ use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
 use App\Models\User;
+use App\Services\ChatPushService;
+use App\Support\ModerationThresholdLevel;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -56,7 +58,7 @@ class StreamController extends Controller
         return view('streams.index', compact('streams', 'commentResults', 'search'));
     }
 
-    public function show(Request $request, Stream $stream): View|Response
+    public function show(Request $request, Stream $stream, ChatPushService $chatPush): View|Response
     {
         $user = $request->user();
         if ($stream->isBlockedFor($user)) {
@@ -67,6 +69,7 @@ class StreamController extends Controller
         $canModerate = $user?->can('moderateComments', $stream) ?? false;
         $canManageComments = $user?->can('manageComments', $stream) ?? false;
         $canInspectModeration = $user?->can('inspectModeration', $stream) ?? false;
+        $pushSettings = $chatPush->clientSettings($stream, $user, $canInspectModeration);
         $channelOwner = $stream->owner;
         $channelOwner->loadCount('subscribers');
         $canSubscribe = $user !== null
@@ -120,7 +123,47 @@ class StreamController extends Controller
             'canInspectModeration',
             'canSubscribe',
             'isSubscribed',
+            'pushSettings',
         ));
+    }
+
+    public function pushToken(Request $request, Stream $stream, ChatPushService $chatPush): JsonResponse|Response
+    {
+        if ($stream->isBlockedFor($request->user())) {
+            return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
+        }
+        abort_unless($stream->isVisibleTo($request->user()), 404);
+        abort_unless($chatPush->enabled(), 503, 'Kênh realtime chưa được cấu hình.');
+
+        $canInspectModeration = $request->user()?->can('inspectModeration', $stream) ?? false;
+
+        return response()->json(
+            $chatPush->clientSettings($stream, $request->user(), $canInspectModeration),
+        );
+    }
+
+    public function updateThreshold(Request $request, Stream $stream): JsonResponse
+    {
+        $this->authorize('update', $stream);
+        $validated = $request->validate([
+            'threshold_level' => ['required', 'string', 'in:low,medium,high,strict'],
+        ]);
+        $threshold = ModerationThresholdLevel::thresholdFor($validated['threshold_level']);
+
+        DB::transaction(function () use ($request, $stream, $threshold): void {
+            $lockedStream = Stream::query()->lockForUpdate()->findOrFail($stream->id);
+            $this->authorize('update', $lockedStream);
+            $lockedStream->update(['spam_threshold' => $threshold]);
+        });
+
+        $stream->refresh();
+
+        return response()->json([
+            'ok' => true,
+            'stream_id' => $stream->id,
+            'threshold_level' => $validated['threshold_level'],
+            'spam_threshold' => (float) $stream->spam_threshold,
+        ]);
     }
 
     public function create(Request $request): View
@@ -186,14 +229,19 @@ class StreamController extends Controller
         return view('streams.form', compact('stream'));
     }
 
-    public function update(Request $request, Stream $stream): JsonResponse|RedirectResponse
-    {
+    public function update(
+        Request $request,
+        Stream $stream,
+        ChatPushService $chatPush,
+    ): JsonResponse|RedirectResponse {
         $this->authorize('update', $stream);
         abort_if(
             $stream->status === 'ended',
             409,
             'Phiên live đã kết thúc. Hãy tạo một phiên live mới.',
         );
+        $previousStatus = $stream->status;
+        $previousIsLive = (bool) $stream->is_live;
         if ($request->has('go_live')) {
             $request->merge(['is_live' => '1']);
         }
@@ -210,6 +258,9 @@ class StreamController extends Controller
             $stream->update($attributes);
         }
         $stream->refresh();
+        if ($stream->status !== $previousStatus || (bool) $stream->is_live !== $previousIsLive) {
+            $chatPush->publishStreamStatus($stream);
+        }
 
         if ($request->expectsJson()) {
             return response()->json([
@@ -224,9 +275,11 @@ class StreamController extends Controller
             ->with('status', 'Đã cập nhật phòng livestream.');
     }
 
-    public function end(Stream $stream): RedirectResponse
+    public function end(Stream $stream, ChatPushService $chatPush): RedirectResponse
     {
         $this->authorize('end', $stream);
+        $previousStatus = $stream->status;
+        $previousIsLive = (bool) $stream->is_live;
 
         DB::transaction(function () use ($stream): void {
             User::query()->whereKey($stream->owner_id)->lockForUpdate()->firstOrFail();
@@ -235,6 +288,10 @@ class StreamController extends Controller
                 $lockedStream->update(['is_live' => false, 'status' => 'ended']);
             }
         });
+        $stream->refresh();
+        if ($stream->status !== $previousStatus || (bool) $stream->is_live !== $previousIsLive) {
+            $chatPush->publishStreamStatus($stream);
+        }
 
         return redirect()->route('streams.show', $stream)
             ->with('status', 'Đã kết thúc livestream.');
@@ -323,7 +380,8 @@ class StreamController extends Controller
             'media_file' => ['nullable', 'file', 'max:51200'],
             'thumbnail' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240'],
             'is_live' => ['sometimes', 'boolean'],
-            'spam_threshold' => ['required', 'numeric', 'between:0,1'],
+            'threshold_level' => ['nullable', 'string', 'in:low,medium,high,strict'],
+            'spam_threshold' => ['nullable', 'numeric', 'between:0,1'],
             'moderation_profile' => ['sometimes', 'in:friendly,balanced,strict'],
             'audience_rating' => ['sometimes', 'in:all,teen,18+'],
             'link_policy' => ['sometimes', 'in:allow,review,block'],
@@ -354,7 +412,9 @@ class StreamController extends Controller
             'media_url' => $mediaUrl,
             'thumbnail_path' => $thumbnailPath,
             'is_live' => (bool) ($validated['is_live'] ?? false),
-            'spam_threshold' => (float) $validated['spam_threshold'],
+            'spam_threshold' => isset($validated['threshold_level'])
+                ? ModerationThresholdLevel::thresholdFor($validated['threshold_level'])
+                : (float) ($validated['spam_threshold'] ?? $stream?->spam_threshold ?? 0.60),
             'moderation_profile' => $validated['moderation_profile'] ?? $stream?->moderation_profile ?? 'balanced',
             'audience_rating' => $validated['audience_rating'] ?? $stream?->audience_rating ?? 'all',
             'link_policy' => $validated['link_policy'] ?? $stream?->link_policy ?? 'allow',

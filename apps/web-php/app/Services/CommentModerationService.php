@@ -8,6 +8,7 @@ use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
 use App\Models\User;
+use App\Support\ModerationThresholdLevel;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -15,14 +16,16 @@ use Throwable;
 
 class CommentModerationService
 {
-    private const AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD = 0.80;
-
     public function moderate(
         Comment $comment,
         Stream $stream,
         ?int $authorId,
         ModerationClientInterface $moderationClient,
     ): void {
+        $stream->refresh();
+        $appliedThreshold = (float) $stream->spam_threshold;
+        $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
+
         try {
             $recentHashes = $stream->comments()
                 ->where('id', '<', $comment->id)
@@ -47,6 +50,9 @@ class CommentModerationService
                 'recent_hashes' => $recentHashes,
             ]);
         } catch (Throwable $exception) {
+            $stream->refresh();
+            $appliedThreshold = (float) $stream->spam_threshold;
+            $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
             $failureReason = $this->fallbackReason($exception);
             Log::warning('AI moderation failed; comment held for manual review.', [
                 'comment_id' => $comment->id,
@@ -62,13 +68,39 @@ class CommentModerationService
                 source: 'fallback_pending',
                 action: 'fallback_pending',
                 reason: $failureReason,
+                metadata: [
+                    'spam_score' => null,
+                    'applied_threshold' => $appliedThreshold,
+                    'threshold_level' => $thresholdLevel,
+                    'source' => 'fallback',
+                ],
             );
 
             return;
         }
 
-        $requiresReview = $decision->spamScore >= (float) $stream->spam_threshold
-            || $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD;
+        $stream->refresh();
+        $appliedThreshold = (float) $stream->spam_threshold;
+        $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
+        $autoBanThreshold = $this->autoBanThreshold();
+
+        if (
+            $authorId !== null
+            && $decision->spamScore >= $autoBanThreshold
+            && $this->persistAutomaticChannelBlock(
+                $comment,
+                $stream,
+                $authorId,
+                $decision,
+                $appliedThreshold,
+                $thresholdLevel,
+                $autoBanThreshold,
+            )
+        ) {
+            return;
+        }
+
+        $requiresReview = $decision->spamScore >= $appliedThreshold;
         $this->persistDecision(
             $comment,
             status: $requiresReview ? 'pending_review' : 'published',
@@ -76,69 +108,13 @@ class CommentModerationService
             source: 'ai',
             action: 'ai_moderate',
             reason: $this->decisionReason($decision),
+            metadata: [
+                'spam_score' => $decision->spamScore,
+                'applied_threshold' => $appliedThreshold,
+                'threshold_level' => $thresholdLevel,
+                'source' => 'ai',
+            ],
         );
-
-        if (
-            $authorId !== null
-            && $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD
-        ) {
-            $this->applyAutomaticChannelBlock(
-                $comment,
-                $stream,
-                $authorId,
-                $decision->targetedAbuseScore,
-            );
-        }
-    }
-
-    private function applyAutomaticChannelBlock(
-        Comment $comment,
-        Stream $stream,
-        int $authorId,
-        float $targetedAbuseScore,
-    ): void {
-        $owner = $stream->owner()->first();
-        $author = User::query()->find($authorId);
-        if (
-            ! $owner
-            || ! $author
-            || ! $author->hasRole('viewer')
-            || $owner->id === $authorId
-            || $owner->hasRole('admin')
-        ) {
-            return;
-        }
-
-        DB::transaction(function () use ($owner, $authorId, $comment, $targetedAbuseScore): void {
-            $inserted = DB::table('channel_blocks')->insertOrIgnore([
-                'streamer_id' => $owner->id,
-                'blocked_user_id' => $authorId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-            if ($inserted === 0) {
-                return;
-            }
-
-            DB::table('channel_subscriptions')
-                ->where('streamer_id', $owner->id)
-                ->where('subscriber_id', $authorId)
-                ->delete();
-
-            ModerationLog::create([
-                'comment_id' => $comment->id,
-                'actor_id' => null,
-                'actor_role' => 'system',
-                'action' => 'auto_block',
-                'old_status' => $comment->status,
-                'new_status' => $comment->status,
-                'old_reason' => null,
-                'new_reason' => sprintf(
-                    'AI phát hiện công kích cá nhân nhắm vào streamer (độ tin cậy %.2f); tự động chặn khỏi kênh.',
-                    $targetedAbuseScore,
-                ),
-            ]);
-        });
     }
 
     private function fallbackReason(Throwable $exception): string
@@ -163,15 +139,113 @@ class CommentModerationService
             $reasons[] = 'AI label: '.$decision->label;
         }
 
-        if ($decision->targetedAbuseScore >= 0.3) {
-            $reasons[] = sprintf('AI targeted abuse score: %.2f', $decision->targetedAbuseScore);
-        }
-
         if ($decision->reason !== null) {
             $reasons[] = $decision->reason;
         }
 
         return $reasons === [] ? null : implode('. ', $reasons);
+    }
+
+    private function autoBanThreshold(): float
+    {
+        $threshold = (float) config('services.moderation.auto_ban_threshold', 0.92);
+        if (
+            ! is_finite($threshold)
+            || $threshold <= ModerationThresholdLevel::maximumThreshold()
+            || $threshold > 1
+        ) {
+            throw new \LogicException('Moderation auto-ban threshold must be above all review levels and at most 1.');
+        }
+
+        return $threshold;
+    }
+
+    private function persistAutomaticChannelBlock(
+        Comment $comment,
+        Stream $stream,
+        int $authorId,
+        ModerationDecision $decision,
+        float $appliedThreshold,
+        string $thresholdLevel,
+        float $autoBanThreshold,
+    ): bool {
+        return DB::transaction(function () use (
+            $comment,
+            $stream,
+            $authorId,
+            $decision,
+            $appliedThreshold,
+            $thresholdLevel,
+            $autoBanThreshold,
+        ): bool {
+            $users = User::query()
+                ->whereKey([$stream->owner_id, $authorId])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+            $owner = $users->get($stream->owner_id);
+            $author = $users->get($authorId);
+
+            if (
+                ! $owner
+                || ! $author
+                || $owner->id === $author->id
+                || $owner->hasRole('admin')
+                || ! $author->hasRole('viewer')
+            ) {
+                return false;
+            }
+
+            $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+            $oldStatus = $lockedComment->status;
+            $oldReason = $lockedComment->moderationLogs()->latest('id')->value('new_reason');
+            $reason = sprintf(
+                'AI spam_score %.2f đạt ngưỡng tự động chặn %.2f.',
+                $decision->spamScore,
+                $autoBanThreshold,
+            );
+            if ($decision->reason !== null) {
+                $reason .= ' '.$decision->reason;
+            }
+
+            $lockedComment->forceFill([
+                'status' => 'hidden',
+                'spam_score' => $decision->spamScore,
+                'moderation_source' => 'ai',
+            ])->save();
+
+            DB::table('channel_blocks')->insertOrIgnore([
+                'streamer_id' => $owner->id,
+                'blocked_user_id' => $author->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('channel_subscriptions')
+                ->where('streamer_id', $owner->id)
+                ->where('subscriber_id', $author->id)
+                ->delete();
+
+            ModerationLog::create([
+                'comment_id' => $lockedComment->id,
+                'actor_id' => null,
+                'actor_role' => 'system',
+                'action' => 'auto_ban_triggered',
+                'old_status' => $oldStatus,
+                'new_status' => 'hidden',
+                'old_reason' => $oldReason,
+                'new_reason' => $reason,
+                'metadata' => [
+                    'spam_score' => $decision->spamScore,
+                    'applied_threshold' => $appliedThreshold,
+                    'threshold_level' => $thresholdLevel,
+                    'source' => 'ai',
+                    'auto_ban_threshold' => $autoBanThreshold,
+                ],
+            ]);
+
+            return true;
+        });
     }
 
     private function persistDecision(
@@ -181,8 +255,9 @@ class CommentModerationService
         string $source,
         string $action,
         ?string $reason,
+        array $metadata,
     ): void {
-        DB::transaction(function () use ($comment, $status, $spamScore, $source, $action, $reason): void {
+        DB::transaction(function () use ($comment, $status, $spamScore, $source, $action, $reason, $metadata): void {
             $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
             $oldStatus = $lockedComment->status;
             $oldReason = $lockedComment->moderationLogs()->latest('id')->value('new_reason');
@@ -201,6 +276,7 @@ class CommentModerationService
                 'new_status' => $status,
                 'old_reason' => $oldReason,
                 'new_reason' => $reason,
+                'metadata' => $metadata,
             ]);
         });
 

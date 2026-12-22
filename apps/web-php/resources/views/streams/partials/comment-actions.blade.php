@@ -27,20 +27,20 @@
         @endif
 
         @if ($canModerate && $comment->status === 'pending_review')
-            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve', 'stream_id' => $stream->id]) }}" data-preserve-tab data-comment-mutation="approve" role="none">
+            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve', 'stream_id' => $stream->id]) }}" data-preserve-tab data-comment-mutation="approve" data-mutation-comment-id="{{ $comment->id }}" role="none">
                 @csrf
                 @method('PATCH')
                 <button class="comment-menu-item" type="submit" role="menuitem">Duyệt</button>
             </form>
             @unless ($canManageComments)
-                <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'hide', 'stream_id' => $stream->id]) }}" data-preserve-tab data-comment-mutation="hide" role="none">
+                <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'hide', 'stream_id' => $stream->id]) }}" data-preserve-tab data-comment-mutation="hide" data-mutation-comment-id="{{ $comment->id }}" role="none">
                     @csrf
                     @method('PATCH')
                     <button class="comment-menu-item" type="submit" role="menuitem">Ẩn bình luận</button>
                 </form>
             @endunless
         @elseif ($canModerate && $comment->status === 'hidden')
-            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'restore', 'stream_id' => $stream->id]) }}" data-preserve-tab data-comment-mutation="restore" role="none">
+            <form method="POST" action="{{ route('moderation.comments.update', ['comment' => $comment, 'action' => 'restore', 'stream_id' => $stream->id]) }}" data-preserve-tab data-comment-mutation="restore" data-mutation-comment-id="{{ $comment->id }}" role="none">
                 @csrf
                 @method('PATCH')
                 <button class="comment-menu-item" type="submit" role="menuitem">Khôi phục</button>
@@ -48,7 +48,7 @@
         @endif
 
         @if ($canManageComments && $comment->status !== 'hidden')
-            <form method="POST" action="{{ route('streams.comments.hide', [$stream, $comment]) }}" data-preserve-tab data-comment-mutation="hide" role="none">
+            <form method="POST" action="{{ route('streams.comments.hide', [$stream, $comment]) }}" data-preserve-tab data-comment-mutation="hide" data-mutation-comment-id="{{ $comment->id }}" role="none">
                 @csrf
                 @method('PATCH')
                 <button class="comment-menu-item" type="submit" role="menuitem">Ẩn bình luận</button>
@@ -63,7 +63,7 @@
 
         @if ($canManageComments)
             <hr role="separator">
-            <form method="POST" action="{{ route('streams.comments.destroy', [$stream, $comment]) }}" data-confirm-delete data-preserve-tab data-comment-mutation="delete" role="none">
+            <form method="POST" action="{{ route('streams.comments.destroy', [$stream, $comment]) }}" data-confirm-delete data-preserve-tab data-comment-mutation="delete" data-mutation-comment-id="{{ $comment->id }}" role="none">
                 @csrf
                 @method('DELETE')
                 <button class="comment-menu-item is-danger" type="submit" role="menuitem">

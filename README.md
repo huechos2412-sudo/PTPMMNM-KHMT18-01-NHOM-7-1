@@ -194,8 +194,11 @@ Laravel server trên host có kết nối tới nhánh Neon dev/test; các máy 
 chỉ mở trình duyệt tới cùng `http://<LAN_IP>:8000`. Không chạy SQLite riêng
 trên từng client. Xem [hướng dẫn nhiều thiết bị](docs/MULTI_DEVICE_SETUP.md)
 để cấu hình `APP_URL`/session, lệnh listen `0.0.0.0`, firewall Private,
-HTTPS tunnel và checklist kiểm tra hai máy. Polling cursor làm mới mỗi giây ở tab đang mở (4 giây khi chạy nền);
-khi đang đọc tin cũ, chat không tự cuộn và có nút “Tin nhắn mới bên dưới”.
+HTTPS tunnel và checklist kiểm tra hai máy. Polling cursor làm mới mỗi 3 giây ở
+tab đang mở (4 giây khi chạy nền); khi lỗi, thời gian thử lại tăng dần có
+jitter tối đa 30 giây và tự xóa trạng thái lỗi sau phản hồi thành công. Polling
+vẫn hoạt động khi kênh push tùy chọn bị tắt hoặc mất kết nối. Khi đang đọc tin
+cũ, chat không tự cuộn và có nút “Tin nhắn mới bên dưới”.
 
 ## Tài khoản và kiểm tra nhanh
 

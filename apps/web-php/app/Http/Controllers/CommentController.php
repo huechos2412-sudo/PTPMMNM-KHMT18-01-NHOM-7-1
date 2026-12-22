@@ -6,6 +6,7 @@ use App\Contracts\ModerationClientInterface;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use App\Services\ChatPushService;
 use App\Services\CommentModerationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,6 +18,7 @@ class CommentController extends Controller
         Stream $stream,
         ModerationClientInterface $moderationClient,
         CommentModerationService $commentModeration,
+        ChatPushService $chatPush,
     ): JsonResponse {
         if ($stream->isBlockedFor($request->user())) {
             return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
@@ -26,6 +28,7 @@ class CommentController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000', 'regex:/\S/u'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
+            'client_temp_id' => ['nullable', 'uuid'],
         ]);
 
         $key = $request->header('Idempotency-Key')
@@ -61,6 +64,11 @@ class CommentController extends Controller
 
         if ($comment->wasRecentlyCreated) {
             $commentModeration->moderate($comment, $stream, $request->user()->id, $moderationClient);
+            $chatPush->publishCommentCreated(
+                $stream,
+                $comment->fresh(),
+                $validated['client_temp_id'] ?? null,
+            );
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
@@ -74,10 +82,11 @@ class CommentController extends Controller
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
             'message' => $autoBlocked
-                ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
+                ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.'
                 : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'),
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
+            'client_temp_id' => $validated['client_temp_id'] ?? null,
             'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
         ], $wasRecentlyCreated ? 201 : 200);
     }

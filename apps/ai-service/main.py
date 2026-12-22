@@ -40,6 +40,32 @@ SPAM_WEIGHTS = {
     "100% guaranteed": 0.45,
     "send money": 0.40,
 }
+BENIGN_SHORT_CHAT_PHRASES = frozenset({
+    "hello",
+    "hello everyone",
+    "hi",
+    "hi everyone",
+    "hey",
+    "hey everyone",
+    "xin chao",
+    "xin chao moi nguoi",
+    "chao ban",
+    "chao moi nguoi",
+    "chao ca nha",
+    "ok",
+    "okay",
+    "ok ban",
+    "cam on",
+    "cam on ban",
+    "cam on moi nguoi",
+    "hay qua",
+    "nice",
+    "nice stream",
+    "thanks",
+    "thank you",
+    "gg",
+    "good game",
+})
 VIETNAMESE_PROFANITY_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
@@ -113,7 +139,6 @@ class ModerateRequest(BaseModel):
 
 class ModerateResponse(BaseModel):
     spam_score: float = Field(ge=0, le=1)
-    targeted_abuse_score: float = Field(ge=0, le=1, allow_inf_nan=False)
     label: Literal["normal", "spam", "review"]
     reason: Optional[str] = None
 
@@ -136,6 +161,11 @@ def fold_vietnamese(text: str) -> str:
     folded = "".join(character for character in folded if not unicodedata.combining(character))
     folded = folded.translate(str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "9": "g", "@": "a"}))
     return folded
+
+
+def is_benign_short_chat(text: str) -> bool:
+    normalized_phrase = re.sub(r"[\W_]+", " ", fold_vietnamese(text)).strip()
+    return normalized_phrase in BENIGN_SHORT_CHAT_PHRASES
 
 
 def vietnamese_abuse_score(text: str) -> tuple[float, Optional[str]]:
@@ -213,6 +243,10 @@ def analyze_with_local_model(text: str, streamer_name: Optional[str] = None) -> 
                     "General spam_score: 0.0-0.2 ordinary chat, greetings, reactions, or stream invitations "
                     "without a promotional link; 0.3-0.55 suspicious promotion; >=0.6 clear ads, scams, repeated "
                     "spam, or abusive insults; >=0.9 direct profanity or severe personal/family attacks. "
+                    "Exact short greetings and acknowledgements such as 'hello', 'xin chao', 'hi', 'ok', "
+                    "'cam on', and 'hay qua' are ordinary chat and must stay at 0.05 with no reason, even "
+                    "when the same greeting appeared recently. Repetition alone is not spam; repeated ads "
+                    "or repeated promotional content remain suspicious. "
                     "Recognize Vietnamese teencode and separated letters. Don't infer a URL unless present. "
                     "For ordinary chat return score 0.05 and reason null. Otherwise give a short Vietnamese reason."
                 ),
@@ -326,6 +360,9 @@ def repeated_text_score(text: str) -> tuple[float, Optional[str]]:
 
 def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
     text = payload.text
+    if is_benign_short_chat(text):
+        return 0.05, []
+
     normalized = normalize_text(text)
     folded = fold_vietnamese(text)
     score = 0.05
@@ -385,6 +422,9 @@ def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
 
 def score_comment(payload: ModerateRequest, model_result: LocalModelResult) -> ModerateResponse:
     rules_score, reasons = rule_score(payload)
+    if is_benign_short_chat(payload.text):
+        return response_for_score(rules_score, reasons)
+
     score = max(rules_score, model_result.spam_score)
     if model_result.reason and (
         model_result.spam_score >= 0.2 or model_result.targeted_abuse_score >= 0.3
@@ -404,7 +444,7 @@ def response_for_score(
     targeted_abuse_score: float = 0.0,
 ) -> ModerateResponse:
     if targeted_abuse_score >= 0.8:
-        score = max(score, SPAM_LABEL_MIN_SCORE)
+        score = max(score, targeted_abuse_score)
     score = round(min(max(score, 0.0), 1.0), 3)
     if score >= SPAM_LABEL_MIN_SCORE:
         label = "spam"
@@ -416,7 +456,6 @@ def response_for_score(
     reason = " ".join(dict.fromkeys(reasons)) if reasons else None
     return ModerateResponse(
         spam_score=score,
-        targeted_abuse_score=round(min(max(targeted_abuse_score, 0.0), 1.0), 3),
         label=label,
         reason=reason,
     )
@@ -481,6 +520,9 @@ def moderate(
                 "reason": "Simulated invalid response",
             },
         )
+
+    if is_benign_short_chat(payload.text):
+        return response_for_score(0.05, [])
 
     rules_started_at = time.perf_counter()
     rules_score, reasons = rule_score(payload)

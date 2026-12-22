@@ -3,6 +3,14 @@
 @section('title', ($stream->exists ? 'Chỉnh sửa' : 'Tạo') . ' livestream · LiveGuard')
 
 @section('content')
+    @php
+        $currentThreshold = (float) old('spam_threshold', $stream->spam_threshold ?? 0.60);
+        $selectedThresholdLevel = old(
+            'threshold_level',
+            \App\Support\ModerationThresholdLevel::fromThreshold($currentThreshold),
+        );
+    @endphp
+
     <section class="studio-heading">
         <div><p>Tạo livestream</p><h1>{{ $stream->exists ? 'Chuẩn bị phát trực tiếp' : 'Tạo & chuẩn bị Livestream' }}</h1></div>
         <a class="studio-back" href="{{ route('streams.index') }}">Thoát</a>
@@ -71,12 +79,17 @@
             <label class="field">Ảnh thu nhỏ
                 <input type="file" name="thumbnail" accept="image/jpeg,image/png,image/webp">
             </label>
-            <label class="studio-threshold">Ngưỡng chặn spam AI
-                <div><input type="range" name="spam_threshold" min="0" max="1" step="0.01" value="{{ old('spam_threshold', $stream->spam_threshold ?? 0.60) }}"><output data-threshold-output>{{ number_format((float) old('spam_threshold', $stream->spam_threshold ?? 0.60), 2) }}</output></div>
-            </label>
+            <fieldset class="studio-threshold-fieldset">
+                <legend>Ngưỡng kiểm duyệt bình luận</legend>
+                @include('streams.partials.threshold-picker', [
+                    'selectedThresholdLevel' => $selectedThresholdLevel,
+                    'ariaLabel' => 'Mức ngưỡng kiểm duyệt bình luận',
+                ])
+            </fieldset>
             <fieldset class="category-field">
-                <legend>Mức lọc bình luận</legend>
-                @foreach (['friendly' => 'Thân thiện · 0.75', 'balanced' => 'Trung bình · 0.60', 'strict' => 'Chặt chẽ · 0.30'] as $value => $label)
+                <legend>Hồ sơ phân tích AI</legend>
+                <p class="muted">Hồ sơ phân tích độc lập với ngưỡng số ở trên.</p>
+                @foreach (['friendly' => 'Thân thiện', 'balanced' => 'Trung bình', 'strict' => 'Nghiêm ngặt'] as $value => $label)
                     <label><input type="radio" name="moderation_profile" value="{{ $value }}" @checked(old('moderation_profile', $stream->moderation_profile ?? 'balanced') === $value)><span>{{ $label }}</span></label>
                 @endforeach
             </fieldset>

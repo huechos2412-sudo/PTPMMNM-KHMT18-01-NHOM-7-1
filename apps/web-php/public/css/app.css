@@ -217,16 +217,24 @@ body[data-theme="light"] .sun-icon { display: block; }
 .watch-actions .end-stream-button { font-size: 12px; min-height: 36px; }
 .button-quiet, .button-link.secondary { background: var(--surface-raised); color: var(--text); }
 .button-quiet:hover, .button-link.secondary:hover { background: var(--surface-soft); color: var(--text); }
-.threshold-panel { background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); margin: 0 0 18px; padding: 16px 18px; }
-.threshold-heading { align-items: center; display: flex; gap: 12px; justify-content: space-between; }
+.threshold-panel { background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--radius); box-sizing: border-box; margin: 0 0 18px; max-width: 100%; min-width: 0; overflow: hidden; padding: 16px 18px; }
+.threshold-heading { align-items: center; display: flex; gap: 12px; justify-content: space-between; min-width: 0; }
+.threshold-heading > div { min-width: 0; }
 .threshold-heading h2 { font-size: 14px; margin: 0 0 4px; }
 .threshold-heading p { font-size: 11px; margin: 0; }
-.threshold-value { background: var(--accent-soft); border-radius: 8px; color: var(--accent); font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 750; padding: 7px 10px; }
-.threshold-control { display: grid; gap: 8px; margin-top: 15px; }
-.threshold-slider { accent-color: var(--accent); background: transparent; border: 0; cursor: pointer; height: 20px; padding: 0; }
-.threshold-scale { color: var(--text-faint); display: flex; font-size: 10px; justify-content: space-between; }
+.threshold-control { display: grid; gap: 8px; margin-top: 12px; min-width: 0; width: 100%; }
+.threshold-picker { display: grid; gap: 8px; max-width: 100%; min-width: 0; width: 100%; }
+.threshold-picker-value { display: flex; justify-content: flex-end; min-width: 0; }
+.threshold-value { background: var(--accent-soft); border-radius: 8px; color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 750; padding: 5px 9px; }
+.threshold-slider { accent-color: var(--accent); cursor: pointer; display: block; margin: 0; min-width: 0; padding: 0; width: 100%; }
+.threshold-slider:focus-visible, .threshold-marker:focus-visible { outline-offset: 0; }
+.threshold-markers { display: grid; gap: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); min-width: 0; width: 100%; }
+.threshold-marker { background: transparent; border: 0; border-radius: 6px; color: var(--text-muted); font-size: clamp(8px, 2.3vw, 11px); font-weight: 600; line-height: 1.2; max-width: 100%; min-height: 26px; min-width: 0; overflow-wrap: normal; padding: 3px 1px; text-align: center; white-space: normal; width: 100%; word-break: keep-all; }
+.threshold-marker:hover, .threshold-marker[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.threshold-marker:disabled { background: transparent; }
+.studio-threshold-fieldset { border: 0; margin: 16px 0; max-width: 100%; min-width: 0; overflow: hidden; padding: 0 8px; }
+.studio-threshold-fieldset > legend { font-size: 12px; font-weight: 700; margin-bottom: 8px; max-width: 100%; }
 .threshold-hint { color: var(--text-muted); font-size: 10px; margin: 0; }
-.threshold-control button { justify-self: start; margin-top: 3px; }
 .watch-tabs { align-items: center; border-bottom: 1px solid var(--line); display: flex; gap: 8px; margin: 8px 0 16px; overflow-x: auto; }
 .watch-tab { background: transparent; border-radius: 8px 8px 0 0; color: var(--text-muted); min-height: 42px; padding: 10px 13px; position: relative; white-space: nowrap; }
 .watch-tab:hover { background: var(--surface-raised); color: var(--text); }
@@ -262,6 +270,8 @@ body[data-theme="light"] .sun-icon { display: block; }
 .comment-removing { opacity: 0; transform: translateX(5px); }
 .comment[data-status="hidden"] { opacity: .62; }
 .comment-head { align-items: center; display: flex; gap: 7px; min-width: 0; }
+.comment-send-state { color: var(--text-faint); font-size: 10px; margin-left: auto; }
+.comment.is-optimistic { opacity: .76; }
 .comment-avatar { align-items: center; background: #4a5b88; border-radius: 50%; color: #fff; display: inline-flex; flex: 0 0 auto; font-size: 9px; font-weight: 750; height: 24px; justify-content: center; width: 24px; }
 .compose-avatar { height: 32px; width: 32px; }
 .author-badge { background: var(--surface-soft); border-radius: 99px; color: var(--text-muted); flex: 0 0 auto; font-size: 8px; font-weight: 700; padding: 3px 6px; }
@@ -361,8 +371,11 @@ body[data-theme="light"] .sun-icon { display: block; }
 }
 .comment-form textarea { border-radius: 18px; min-height: 42px; resize: vertical; }
 .comment-form textarea::placeholder, input::placeholder { color: var(--text-faint); }
-.comment-form-footer { gap: 8px; margin-top: 8px; }
-.comment-form-footer .muted { flex: 1; font-size: 10px; }
+.comment-form-footer { flex-wrap: wrap; gap: 7px; justify-content: flex-start; margin-top: 8px; }
+.comment-form-footer #comment-feedback { flex: 1 1 100%; min-width: 0; }
+.comment-form-footer #comment-feedback:empty { display: none; }
+.chat-poll-feedback { background: var(--warning-soft); border-radius: 999px; color: var(--warning); flex: 0 1 auto; font-size: 9px; max-width: 150px; overflow: hidden; padding: 3px 7px; text-overflow: ellipsis; white-space: nowrap; }
+.chat-poll-feedback[hidden] { display: none; }
 .comment-enter-hint { color: var(--text-faint); font-size: 9px; white-space: nowrap; }
 .character-count { color: var(--text-faint); font-size: 9px; font-variant-numeric: tabular-nums; }
 .comment-form-footer button, .small-button, .danger-button { font-size: 10px; min-height: 32px; padding: 7px 10px; }
@@ -531,7 +544,8 @@ details li { line-height: 1.6; }
     .moderation-filters > label { width: 100%; }
     .moderation-filters > label select, .moderation-filters > label input { width: 100%; }
     .filter-heading { flex-basis: 100%; }
-    .comment-enter-hint { font-size: 8px; }
+    .comment-enter-hint { font-size: 8px; margin-left: auto; }
+    .chat-poll-feedback { max-width: 112px; }
     .chat-engagement { gap: 8px; padding: 10px; }
     .subscriber-mode-copy strong { font-size: 9px; }
     .engagement-actions { gap: 4px; }

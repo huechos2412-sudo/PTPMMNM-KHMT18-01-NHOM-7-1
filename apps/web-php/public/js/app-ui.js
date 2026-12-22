@@ -58,22 +58,6 @@
             });
         });
     });
-    document.querySelectorAll('[data-threshold-output]').forEach((output) => {
-        const slider = output.closest('.studio-threshold')?.querySelector('[name="spam_threshold"]');
-        slider?.addEventListener('input', () => { output.textContent = Number(slider.value).toFixed(2); });
-    });
-    document.querySelectorAll('[data-live-studio]').forEach((form) => {
-        const slider = form.querySelector('[name="spam_threshold"]');
-        const output = form.querySelector('[data-threshold-output]');
-        const presetThresholds = { friendly: 0.75, balanced: 0.60, strict: 0.30 };
-        form.querySelectorAll('[name="moderation_profile"]').forEach((radio) => {
-            radio.addEventListener('change', () => {
-                if (!slider) return;
-                slider.value = presetThresholds[radio.value].toFixed(2);
-                if (output) output.textContent = slider.value;
-            });
-        });
-    });
     document.querySelectorAll('[data-live-studio]').forEach((form) => {
         const preview = form.querySelector('[data-preview]');
         const fileInput = form.querySelector('[name="media_file"]');
@@ -122,48 +106,82 @@
         mobileNav.hidden = isExpanded;
     });
 
-    document.querySelectorAll('[data-threshold-control]').forEach((form) => {
-        const slider = form.querySelector('[name="spam_threshold"]');
-        const value = document.querySelector('[data-threshold-value]');
-        const feedback = document.getElementById('threshold-feedback');
-        if (!slider || !value) return;
+    document.querySelectorAll('[data-threshold-picker]').forEach((picker) => {
+        const slider = picker.querySelector('[data-threshold-slider]');
+        const markers = [...picker.querySelectorAll('[data-threshold-marker]')];
+        const levelInput = picker.querySelector('[data-threshold-level-input]');
+        const value = picker.querySelector('[data-threshold-value]');
+        const form = picker.closest('[data-threshold-control]');
+        const feedback = form?.querySelector('[data-threshold-feedback]');
+        if (!slider || !levelInput || !value || !markers.length) return;
 
-        slider.addEventListener('input', () => {
-            value.textContent = Number(slider.value).toFixed(2);
-        });
+        let savedLevel = levelInput.value;
+        const renderLevel = (level) => {
+            const selected = markers.find((marker) => marker.dataset.thresholdLevel === level);
+            if (!selected) return null;
 
-        form.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            const button = form.querySelector('button[type="submit"]');
-            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
-            const submittedValue = Number(slider.value).toFixed(2);
-            const formData = new FormData(form);
-            button.disabled = true;
+            slider.value = selected.dataset.thresholdIndex;
+            slider.setAttribute(
+                'aria-valuetext',
+                `${selected.dataset.thresholdShortLabel} · ${selected.dataset.thresholdValue}`,
+            );
+            levelInput.value = level;
+            value.textContent = selected.dataset.thresholdValue;
+            markers.forEach((marker) => {
+                marker.setAttribute('aria-pressed', String(marker === selected));
+            });
+            return selected;
+        };
+        const persistLevel = async () => {
+            const selected = markers.find((marker) => marker.dataset.thresholdLevel === levelInput.value);
+            if (!form || !selected || selected.dataset.thresholdLevel === savedLevel) return;
+
+            const submittedLevel = selected.dataset.thresholdLevel;
             slider.disabled = true;
+            markers.forEach((marker) => { marker.disabled = true; });
             if (feedback) feedback.textContent = 'Đang lưu ngưỡng…';
 
             try {
                 const response = await fetch(form.action, {
-                    method: 'POST',
+                    method: 'PATCH',
                     credentials: 'same-origin',
                     headers: {
                         Accept: 'application/json',
-                        'X-CSRF-TOKEN': csrf,
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
                     },
-                    body: formData,
+                    body: JSON.stringify({ threshold_level: submittedLevel }),
                 });
-                const data = await response.json();
-                if (!response.ok) throw new Error(data.message || 'Không thể lưu ngưỡng.');
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || data.ok !== true || data.threshold_level !== submittedLevel) {
+                    throw new Error(data.message || 'Không thể lưu ngưỡng.');
+                }
 
-                slider.value = Number(data.spam_threshold ?? submittedValue).toFixed(2);
-                value.textContent = slider.value;
-                if (feedback) feedback.textContent = `Đã lưu ngưỡng ${slider.value}.`;
+                savedLevel = submittedLevel;
+                value.textContent = Number(data.spam_threshold).toFixed(2);
+                if (feedback) {
+                    feedback.textContent = `${selected.dataset.thresholdLabel} đã lưu; áp dụng cho bình luận tiếp theo.`;
+                }
             } catch (error) {
+                renderLevel(savedLevel);
                 if (feedback) feedback.textContent = error.message || 'Không thể lưu ngưỡng.';
             } finally {
-                button.disabled = false;
                 slider.disabled = false;
+                markers.forEach((marker) => { marker.disabled = false; });
             }
+        };
+
+        slider.addEventListener('input', () => {
+            const selected = markers.find((marker) => marker.dataset.thresholdIndex === slider.value);
+            if (selected) renderLevel(selected.dataset.thresholdLevel);
+        });
+        slider.addEventListener('change', persistLevel);
+        markers.forEach((marker) => {
+            marker.addEventListener('click', () => {
+                if (marker.disabled) return;
+                renderLevel(marker.dataset.thresholdLevel);
+                persistLevel();
+            });
         });
     });
 

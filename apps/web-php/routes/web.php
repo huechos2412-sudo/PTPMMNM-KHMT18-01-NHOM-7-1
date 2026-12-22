@@ -25,6 +25,9 @@ Route::get('/streams/{stream}', [StreamController::class, 'show'])->name('stream
 Route::get('/streams/{stream}/comments', [CommentController::class, 'poll'])
     ->middleware('throttle:120,1')
     ->name('streams.comments.poll');
+Route::get('/streams/{stream}/comments/push-token', [StreamController::class, 'pushToken'])
+    ->middleware('throttle:60,1')
+    ->name('streams.comments.push-token');
 Route::get('/moderation/health', [ModerationHealthController::class, 'show'])
     ->middleware('throttle:30,1')
     ->name('moderation.health');
@@ -35,7 +38,7 @@ Route::middleware('guest')->group(function (): void {
         ->middleware('throttle:5,1');
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
     Route::post('/login', [AuthenticatedSessionController::class, 'store'])
-        ->middleware('throttle:5,1');
+        ->middleware('throttle:login');
     Route::get('/forgot-password', [PasswordResetOtpController::class, 'create'])
         ->name('password.request');
     Route::post('/forgot-password', [PasswordResetOtpController::class, 'send'])
@@ -71,12 +74,14 @@ Route::middleware('auth')->group(function (): void {
         ->name('moderation.comments.history');
     Route::get('/admin/statistics', [AdminStatisticsController::class, 'index'])->name('admin.statistics');
     Route::post('/streams/{stream}/comments', [CommentController::class, 'store'])
-        ->middleware('throttle:30,1')
+        ->middleware('throttle:comment-write')
         ->name('streams.comments.store');
     Route::get('/my/streams/create', [StreamController::class, 'create'])->name('streams.create');
     Route::post('/my/streams', [StreamController::class, 'store'])->name('streams.store');
     Route::get('/my/streams/{stream}/edit', [StreamController::class, 'edit'])->name('streams.edit');
     Route::put('/my/streams/{stream}', [StreamController::class, 'update'])->name('streams.update');
+    Route::patch('/streams/{stream}/threshold', [StreamController::class, 'updateThreshold'])
+        ->name('streams.threshold.update');
     Route::patch('/my/streams/{stream}/end', [StreamController::class, 'end'])->name('streams.end');
     Route::patch('/streams/{stream}/hide', [StreamContentController::class, 'hide'])->name('streams.hide');
     Route::patch('/streams/{stream}/publish', [StreamContentController::class, 'restore'])->name('streams.publish');

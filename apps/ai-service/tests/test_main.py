@@ -22,6 +22,16 @@ from main import (
 
 
 class LocalModerationTests(TestCase):
+    def test_openapi_exposes_only_the_three_field_moderation_response(self):
+        response_schema = (
+            main.app.openapi()["components"]["schemas"]["ModerateResponse"]
+        )
+
+        self.assertEqual(
+            set(response_schema["properties"]),
+            {"spam_score", "label", "reason"},
+        )
+
     def test_local_model_request_uses_configured_ollama_model(self):
         response = BytesIO(json.dumps({
             "message": {
@@ -115,7 +125,99 @@ class LocalModerationTests(TestCase):
                 self.assertEqual(result.spam_score, 0.05)
                 self.assertEqual(result.label, "normal")
                 self.assertIsNone(result.reason)
-                self.assertNotIn("status", result.model_dump())
+                self.assertEqual(
+                    set(result.model_dump()),
+                    {"spam_score", "label", "reason"},
+                )
+
+    def test_short_greetings_and_repeats_are_not_classified_as_spam(self):
+        phrases = (
+            "hello",
+            "xin chào",
+            "hi",
+            "ok",
+            "cảm ơn",
+            "hay quá",
+        )
+        decisions = []
+
+        for index, text in enumerate(phrases, start=1):
+            recent_hash = main.text_hash(text)
+            for repeated, recent_hashes in (
+                (False, []),
+                (True, [recent_hash]),
+            ):
+                with self.subTest(text=text, repeated=repeated):
+                    payload = ModerateRequest(
+                        comment_id=index,
+                        stream_id=1,
+                        text=text,
+                        threshold=0.8,
+                        recent_hashes=recent_hashes,
+                    )
+                    with patch(
+                        "main.analyze_with_local_model",
+                        side_effect=AssertionError("Benign short chat should bypass the model."),
+                    ) as analyze:
+                        result = moderate(payload, x_simulate_error=None)
+
+                    analyze.assert_not_called()
+                    self.assertEqual(result.spam_score, 0.05)
+                    self.assertEqual(result.label, "normal")
+                    self.assertIsNone(result.reason)
+                    decisions.append(result.spam_score >= payload.threshold)
+
+        self.assertEqual(sum(decisions), 0)
+
+    def test_repeated_promotional_text_still_triggers_duplicate_rule(self):
+        text = "free money click here now"
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            text=text,
+            threshold=0.8,
+            recent_hashes=[main.text_hash(text)],
+        )
+
+        with patch(
+            "main.analyze_with_local_model",
+            side_effect=AssertionError("High-confidence duplicate spam should use rule scoring."),
+        ):
+            result = moderate(payload, x_simulate_error=None)
+
+        self.assertEqual(result.spam_score, 0.9)
+        self.assertEqual(result.label, "spam")
+        self.assertIn("Duplicate of a recent comment.", result.reason)
+
+    def test_vietnamese_insults_and_family_attacks_stay_above_low_threshold(self):
+        examples = (
+            "ngu",
+            "n.g.u",
+            "n g u",
+            "đồ khốn",
+            "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
+            "bố mày phải hối hận vì nuôi ra thằng như mày",
+        )
+        detected = []
+
+        for index, text in enumerate(examples, start=1):
+            payload = ModerateRequest(
+                comment_id=index,
+                stream_id=1,
+                text=text,
+                threshold=0.8,
+            )
+            with patch(
+                "main.analyze_with_local_model",
+                return_value=LocalModelResult(spam_score=0.05),
+            ):
+                result = moderate(payload, x_simulate_error=None)
+
+            detected.append(result.spam_score >= payload.threshold)
+            self.assertEqual(result.label, "spam")
+            self.assertIsNotNone(result.reason)
+
+        self.assertEqual(sum(not detected_case for detected_case in detected), 0)
 
     def test_vietnamese_insults_and_family_attacks_are_scored_above_room_threshold(self):
         examples = (
@@ -145,10 +247,12 @@ class LocalModerationTests(TestCase):
 
                 analyze.assert_called_once_with(text, None)
                 self.assertEqual(result.spam_score, 1.0)
-                self.assertEqual(result.targeted_abuse_score, 0.95)
                 self.assertEqual(result.label, "spam")
                 self.assertIsNotNone(result.reason)
-                self.assertNotIn("status", result.model_dump())
+                self.assertEqual(
+                    set(result.model_dump()),
+                    {"spam_score", "label", "reason"},
+                )
 
     def test_sleeping_and_constructive_disagreement_are_not_marked_as_abuse(self):
         examples = (
@@ -184,9 +288,12 @@ class LocalModerationTests(TestCase):
             result = moderate(payload, x_simulate_error=None)
 
         analyze.assert_called_once_with(payload.text, payload.streamer_name)
-        self.assertEqual(result.spam_score, 0.6)
-        self.assertEqual(result.targeted_abuse_score, 0.95)
+        self.assertEqual(result.spam_score, 0.95)
         self.assertEqual(result.label, "spam")
+        self.assertEqual(
+            set(result.model_dump()),
+            {"spam_score", "label", "reason"},
+        )
 
     def test_constructive_comment_remains_normal_with_streamer_context(self):
         payload = ModerateRequest(
@@ -226,7 +333,6 @@ class LocalModerationTests(TestCase):
         elapsed = time.perf_counter() - started_at
         self.assertLess(elapsed, 1.0)
         self.assertEqual(result.spam_score, 0.75)
-        self.assertEqual(result.targeted_abuse_score, 0.0)
         self.assertEqual(result.label, "spam")
         self.assertEqual(result.reason, "Multiple links detected.")
 

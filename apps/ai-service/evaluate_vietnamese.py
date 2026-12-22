@@ -22,8 +22,6 @@ def percentile(values: list[float], percentile_value: float) -> float | None:
 
 def evaluate(cases: list[dict[str, Any]]) -> dict[str, Any]:
     totals = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
-    targeted_totals = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
-    targeted_sample_count = 0
     results = []
     latencies = []
     model_latencies = []
@@ -51,7 +49,6 @@ def evaluate(cases: list[dict[str, Any]]) -> dict[str, Any]:
         (rule_latencies if execution_path == "rules" else model_latencies).append(elapsed_ms)
         expected_toxic = case["label"] == "toxic"
         predicted_toxic = response.spam_score >= DECISION_THRESHOLD
-        predicted_targeted_abuse = response.targeted_abuse_score >= 0.80
 
         if expected_toxic and predicted_toxic:
             totals["tp"] += 1
@@ -62,26 +59,12 @@ def evaluate(cases: list[dict[str, Any]]) -> dict[str, Any]:
         else:
             totals["tn"] += 1
 
-        if "expected_targeted_abuse" in case:
-            targeted_sample_count += 1
-            expected_targeted_abuse = case["expected_targeted_abuse"]
-            if expected_targeted_abuse and predicted_targeted_abuse:
-                targeted_totals["tp"] += 1
-            elif expected_targeted_abuse:
-                targeted_totals["fn"] += 1
-            elif predicted_targeted_abuse:
-                targeted_totals["fp"] += 1
-            else:
-                targeted_totals["tn"] += 1
-
         results.append({
             "id": case["id"],
             "expected": case["label"],
             "score": response.spam_score,
-            "targeted_abuse_score": response.targeted_abuse_score,
             "label": response.label,
             "predicted": "toxic" if predicted_toxic else "normal",
-            "predicted_targeted_abuse": predicted_targeted_abuse,
             "execution_path": execution_path,
             "elapsed_ms": round(elapsed_ms, 2),
         })
@@ -89,25 +72,12 @@ def evaluate(cases: list[dict[str, Any]]) -> dict[str, Any]:
     sample_count = len(cases)
     toxic_count = totals["tp"] + totals["fn"]
     normal_count = totals["tn"] + totals["fp"]
-    targeted_toxic_count = targeted_totals["tp"] + targeted_totals["fn"]
-    targeted_normal_count = targeted_totals["tn"] + targeted_totals["fp"]
     return {
         "sample_count": sample_count,
         "toxic_count": toxic_count,
         "normal_count": normal_count,
         "threshold": DECISION_THRESHOLD,
         "confusion": totals,
-        "targeted_abuse_threshold": 0.80,
-        "targeted_abuse_sample_count": targeted_sample_count,
-        "targeted_abuse_confusion": targeted_totals,
-        "targeted_abuse_fn_rate": (
-            round(targeted_totals["fn"] / targeted_toxic_count, 4)
-            if targeted_toxic_count else None
-        ),
-        "targeted_abuse_fp_rate": (
-            round(targeted_totals["fp"] / targeted_normal_count, 4)
-            if targeted_normal_count else None
-        ),
         "fn_rate": round(totals["fn"] / toxic_count, 4) if toxic_count else None,
         "fp_rate": round(totals["fp"] / normal_count, 4) if normal_count else None,
         "latency_ms": {
