@@ -17,7 +17,6 @@ class FastApiIntegrationTest extends TestCase
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
                 'spam_score' => 0.92,
-                'targeted_abuse_score' => 0.0,
                 'label' => 'spam',
                 'reason' => 'Multiple promotional links.',
             ], 200),
@@ -26,7 +25,6 @@ class FastApiIntegrationTest extends TestCase
         $decision = app(HttpModerationClient::class)->moderate($this->payload());
 
         $this->assertSame(0.92, $decision->spamScore);
-        $this->assertSame(0.0, $decision->targetedAbuseScore);
         $this->assertSame('spam', $decision->label);
         $this->assertSame('Multiple promotional links.', $decision->reason);
         Http::assertSent(fn ($request): bool => (
@@ -57,7 +55,7 @@ class FastApiIntegrationTest extends TestCase
         $this->assertLessThan(3.0, $elapsed, 'The live FastAPI rule path should complete within Laravel’s timeout.');
     }
 
-    public function test_http_client_rejects_an_invalid_targeted_abuse_score(): void
+    public function test_http_client_requires_the_full_moderation_contract(): void
     {
         config([
             'services.moderation.url' => 'http://127.0.0.1:8001',
@@ -66,9 +64,7 @@ class FastApiIntegrationTest extends TestCase
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
                 'spam_score' => 0.1,
-                'targeted_abuse_score' => 1.5,
                 'label' => 'normal',
-                'reason' => null,
             ], 200),
         ]);
 

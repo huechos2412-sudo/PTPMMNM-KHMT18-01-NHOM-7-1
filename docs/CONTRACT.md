@@ -43,32 +43,28 @@ Successful response:
 ```json
 {
   "spam_score": 0.08,
-  "targeted_abuse_score": 0.0,
   "label": "normal",
   "reason": null
 }
 ```
 
-`spam_score` and `targeted_abuse_score` are numbers from 0 through 1.
-`targeted_abuse_score` estimates whether the comment is a personal attack
-directed at the streamer; it is separate from the general spam/toxicity score.
-`label` is an analysis label:
-`normal`, `spam`, or `review`; `reason` is an optional human-readable
-explanation. Laravel compares `spam_score` with the stream's current
-`spam_threshold`: scores below the threshold become `published`, and scores at
-or above it become `pending_review`. A targeted-abuse score of 0.80 or higher
-also sends the comment to review and automatically blocks its authenticated
-author from that channel, independent of the spam threshold. Keyword/rule
-matches alone do not trigger this block. AI results never set `hidden`.
+`spam_score` is a number from 0 through 1. `label` is `normal`, `spam`, or
+`review`; `reason` is a nullable human-readable explanation. These three fields
+are the complete moderation response contract. The AI service never chooses a
+database status.
 
-During migration, Laravel accepts the legacy `status` field (`published` or
-`pending_review`) when `label` is absent, but validates and ignores that field;
-the score and Laravel threshold remain authoritative. Invalid/missing scores,
-invalid `targeted_abuse_score`, invalid labels or legacy statuses, timeouts,
-and unavailable AI service fail closed: the web application stores the
-comment as `pending_review` with `moderation_source=fallback_pending`.
-For compatibility with older AI services, an omitted `targeted_abuse_score`
-is treated as zero and cannot cause an automatic block.
+Laravel reads the room's current `spam_threshold` from PostgreSQL and applies
+`spam_score >= spam_threshold` as `pending_review`; lower scores become
+`published`. The four UI levels map to `low=0.80`, `medium=0.60` (default),
+`high=0.40`, and `strict=0.25`. A successful AI score at or above the separate
+`MODERATION_AUTO_BAN_THRESHOLD` (default `0.92`) hides the triggering comment
+and blocks that authenticated viewer from the channel. This rule only applies
+to viewer authors; it never auto-blocks streamers, admins, or fallback
+decisions. Fallback retains `pending_review` and never creates a channel block.
+
+Missing or invalid contract fields, timeouts, and unavailable AI service fail
+closed: the web application stores the comment as `pending_review` with
+`moderation_source=fallback_pending`.
 
 The Laravel `ModerationClientInterface` is the integration seam. Select the
 local `MockModerationClient` or `HttpModerationClient` with
@@ -82,7 +78,7 @@ held for manual review with `moderation_source=fallback_pending`.
 | `users` | `id`, `name`, `email`, `password`, `role` (`viewer`, `streamer`, `moderator`, `admin`) |
 | `streams` | `id`, `owner_id`, `title`, `description`, `stream_source_url`, `status` (`draft`, `live`, `ended`), `visibility` (`public`, `hidden`), nullable `deleted_at`, `is_live`, `spam_threshold`, `media_type` |
 | `comments` | `id`, `stream_id`, nullable `user_id`, nullable `external_author_name`, `body`, `status` (`published`, `pending_review`, `hidden`), nullable `spam_score`, `moderation_source` (`ai`, `manual`, `fallback_pending`), unique `idempotency_key`, timestamps, nullable `deleted_at` |
-| `moderation_logs` | `id`, `comment_id`, nullable `actor_id`, nullable `actor_role`, `action`, `old_status`, `new_status`, `old_reason`, `new_reason`, `created_at` |
+| `moderation_logs` | `id`, `comment_id`, nullable `actor_id`, nullable `actor_role`, `action`, `old_status`, `new_status`, `old_reason`, `new_reason`, nullable JSON `metadata`, `created_at` |
 | `api_clients` | `id`, `name`, unique `key_hash`, `is_active`, `created_at` |
 | `channel_subscriptions` | `id`, `subscriber_id`, `streamer_id`, unique pair, timestamps |
 | `channel_blocks` | `id`, `streamer_id`, `blocked_user_id`, unique pair, timestamps |
@@ -116,8 +112,9 @@ the existing redirect behavior. Authorization and stream scoping are identical
 for both response formats.
 Polling returns `deleted_ids` from the stream-scoped moderation-log cursor so
 clients remove soft-deleted comments without a page refresh; hidden comments
-continue to use the normal hidden-status update path. AI scoring and fallback
-behavior are unchanged.
+continue to use the normal hidden-status update path. AI score, applied room
+threshold, selected level, and source (`ai` or `fallback`) are stored in log
+metadata for comparison. An approval is recorded as `manual_approve`.
 
 The public feed is ordered by `comments.id` and exposes only `published`
 comments. Polling uses `after_id` for new comments and
@@ -132,6 +129,58 @@ to the public chat, while pending or hidden comments go only to the separate
 moderation queue. Once approved, a pending comment appears in public chat.
 Viewers do not receive pending or hidden comment data, including their own
 pending comments, through the page, comment-write response, or polling API.
+
+### Optional SSE push
+
+The optional `apps/chat-push/` sidecar is a low-latency notification transport;
+Laravel/PostgreSQL remains the durable source of truth. If it is unavailable or
+not configured, the browser continues using the same two-cursor polling
+endpoint. When push is connected, polling still runs periodically to reconcile
+missed notifications.
+
+The SSE endpoint is
+`GET {CHAT_PUSH_PUBLIC_URL}/streams/{stream_id}/events` with a signed, short-lived
+`Authorization: Bearer <room-token>`. Laravel issues tokens only after the
+stream page or token-refresh endpoint applies the existing visibility, block,
+and `inspectModeration` checks. The token scopes one `stream_id` and carries
+only `user_id`, `can_inspect`, and expiry. The sidecar verifies the HMAC and
+rejects a token used for another room.
+
+Laravel posts change notifications to
+`POST {CHAT_PUSH_INTERNAL_URL}/internal/events` with the shared
+`X-Chat-Push-Token` secret. That secret must be identical in both processes,
+must not be sent to a browser, and must not be logged. The event payload is
+metadata only; it never includes comment text, author names, AI reasons, or
+moderation bodies:
+
+```json
+{
+  "event_id": "uuid",
+  "stream_id": 12,
+  "event": "comment.created",
+  "visibility": "public",
+  "comment_id": 84,
+  "status": "published",
+  "author_id": 34,
+  "client_temp_id": "client-generated-uuid"
+}
+```
+
+Allowed event names are `comment.created`, `comment.updated`,
+`comment.deleted`, and `stream.status_changed`. Visibility is `public`,
+`reviewers`, `author`, or `reviewers_or_author`. The sidecar filters
+pending/hidden notifications to room reviewers and/or the comment author;
+client correlation IDs are returned only to that author. After any accepted
+notification the browser immediately calls Laravel polling, which continues
+to enforce RBAC and returns authorized data. `resync_required` is a sidecar
+queue-overflow signal and makes clients poll immediately.
+
+The SSE process is intentionally single-worker and in-memory for a one-host
+demo. It is not a durable event bus; bounded queues, periodic cursor
+reconciliation, and polling fallback cover disconnects and dropped events.
+For multi-worker or multi-host deployment, replace the in-memory fanout with a
+shared broker before scaling. Keep media/video delivery separate from both
+chat persistence and push.
 
 Moderation queues, actions, and history are scoped to a `stream_id`. A
 streamer can inspect and moderate comments only on their own stream page.
@@ -152,6 +201,15 @@ media as drafts. This preserves existing video visibility but cannot determine
 whether an old offline video was an unstarted draft.
 
 ## External comment API
+
+First-party chat writes use the authenticated
+`POST /streams/{stream}/comments` route with `X-CSRF-TOKEN`,
+`Idempotency-Key`, and JSON `{ "body": "...", "client_temp_id": "<uuid>" }`.
+The response echoes `client_temp_id`; it contains a comment only when the
+current user is allowed to see it. The client uses that correlation ID to
+replace its optimistic bubble when polling or the write response arrives.
+Comment writes are limited per authenticated user, with a higher aggregate IP
+ceiling for shared Radmin VPN addresses.
 
 `POST /api/v1/external/comments` accepts JSON:
 
@@ -195,10 +253,8 @@ filters. Approve, hide, and restore actions append `moderation_logs` records,
 including the previous and new statuses and reasons. Admin-only statistics
 are available at `/admin/statistics`.
 
-An authenticated viewer is blocked permanently from a channel when the AI
-returns a `targeted_abuse_score` of at least 0.80 for a personal attack aimed
-at that channel's streamer. Ordinary spam, non-targeted profanity, and
-constructive criticism do not trigger automatic blocking solely from rules.
-The block removes the channel subscription and is recorded as an `auto_block`
-moderation log for the triggering comment. Owners or admins can still remove
-the block from the channel block list.
+An authenticated viewer is automatically blocked only when a successful AI
+decision reaches `MODERATION_AUTO_BAN_THRESHOLD`. The triggering comment is
+hidden, the subscription is removed, and an `auto_ban_triggered` log records
+the score, applied threshold, level, source, and configured auto-ban threshold.
+The streamer can review and remove that block from the channel block list.

@@ -4,6 +4,16 @@ use App\Models\User;
 
 return [
 
+    'login_rate_limit' => (int) env(
+        'LOGIN_RATE_LIMIT',
+        env('APP_ENV', 'production') === 'production' ? 10 : 40,
+    ),
+
+    'login_ip_rate_limit' => (int) env(
+        'LOGIN_IP_RATE_LIMIT',
+        env('APP_ENV', 'production') === 'production' ? 30 : 120,
+    ),
+
     /*
     |--------------------------------------------------------------------------
     | Authentication Defaults

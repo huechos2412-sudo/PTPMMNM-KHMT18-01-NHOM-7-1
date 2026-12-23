@@ -22,7 +22,22 @@ return [
         'driver' => env('MODERATION_DRIVER', 'http'),
         'url' => env('AI_SERVICE_URL', 'http://127.0.0.1:8001'),
         'timeout' => (int) env('AI_SERVICE_TIMEOUT', 3),
+<<<<<<< HEAD
         'async' => (bool) env('MODERATION_ASYNC', true),
+=======
+        'auto_ban_threshold' => (float) env('MODERATION_AUTO_BAN_THRESHOLD', 0.92),
+    ],
+
+    'chat_push' => [
+        'internal_url' => env('CHAT_PUSH_INTERNAL_URL'),
+        'public_url' => env('CHAT_PUSH_PUBLIC_URL'),
+        'secret' => env('CHAT_PUSH_SECRET'),
+    ],
+
+    'chat' => [
+        'comment_rate_limit' => (int) env('CHAT_COMMENT_RATE_LIMIT', 30),
+        'comment_ip_rate_limit' => (int) env('CHAT_COMMENT_IP_RATE_LIMIT', 300),
+>>>>>>> dev-test-e2e
     ],
 
     'resend' => [

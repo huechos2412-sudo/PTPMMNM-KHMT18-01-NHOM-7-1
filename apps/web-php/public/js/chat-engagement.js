@@ -47,16 +47,6 @@
     });
     dialog.addEventListener('close', clearSelection);
 
-    const subscriberToggle = chat.querySelector('[data-subscriber-toggle]');
-    subscriberToggle?.addEventListener('click', () => {
-        const enabled = subscriberToggle.getAttribute('aria-pressed') !== 'true';
-        subscriberToggle.setAttribute('aria-pressed', String(enabled));
-        chat.querySelector('[data-subscriber-state]').textContent = enabled ? 'Bật' : 'Tắt';
-        chat.querySelector('[data-subscriber-note]').textContent = enabled
-            ? 'Bản xem trước · chưa giới hạn người gửi thực tế.'
-            : 'Đang tắt · Bản xem trước, chưa giới hạn người gửi.';
-    });
-
     dialog.querySelectorAll('[data-gift-name]').forEach((card) => {
         card.addEventListener('click', () => {
             selectedItem = {

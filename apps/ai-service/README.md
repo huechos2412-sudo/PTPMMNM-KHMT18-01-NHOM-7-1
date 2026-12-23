@@ -10,11 +10,22 @@ Ollama-hosted language model and local repetition/link rules.
 ollama pull qwen2.5:3b
 
 cd apps/ai-service
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn main:app --host 127.0.0.1 --port 8001 --reload
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8001 --reload
 ```
+
+In VS Code, select `apps/ai-service/.venv/Scripts/python.exe` as the Python
+interpreter. Use that interpreter explicitly for package installs, tests, and
+Uvicorn; do not run `pip install` or `uvicorn` from Conda `base`.
+
+The requirements file does not directly pin OpenTelemetry. Recent FastAPI
+versions may install `opentelemetry-api` transitively, which is fine inside
+this isolated environment. The Conda `base` environment may contain
+`anaconda-opentelemetry` and SDK packages pinned to a different API version;
+do not repair that shared environment by uninstalling or downgrading its
+packages. `pip check` should be run using `.venv\Scripts\python.exe`.
 
 Health check: `GET http://127.0.0.1:8001/health`.
 
@@ -24,6 +35,10 @@ API. FastAPI applies local spam-phrase, multiple-link, recent-hash, and
 repeated-text rules first. High-confidence spam rules can return without model
 inference; comments matching personal-abuse rules still go through Ollama so
 the model can determine whether the streamer is the target.
+Exact short greetings and acknowledgements (`hello`, `xin chào`, `hi`, `ok`,
+`cảm ơn`, `hay quá`, including repeated copies) use a benign `0.05` fast path.
+They do not receive the duplicate penalty; repeated promotional text continues
+to be scored by the duplicate rules.
 The rule-assisted Vietnamese abuse checks cover direct insults, common profanity,
 separated-letter variants, and explicit family-attack patterns. This is a
 conservative safety net, not a complete toxicity classifier. FastAPI warms the model
@@ -35,11 +50,12 @@ fails, the service reports degraded health and Laravel safely holds comments
 for review. The service logs inference duration and outcome without logging
 comment text.
 
-The API returns analysis only. It also returns `targeted_abuse_score`, an
-independent 0-to-1 estimate that a personal attack is directed at the current
-streamer. The API does not decide whether to block an account. Laravel applies
-automatic channel blocking only for authenticated viewers when this score is
-at least `0.80`; keyword/rule matches alone are not sufficient.
+The API response contains only `spam_score`, `label`, and `reason`; it never
+returns a comment status or account-block decision. Internal inference may use
+the current streamer's identity to assess a targeted attack, and high-confidence
+attacks contribute that severity to `spam_score`. Laravel applies automatic
+channel blocking only for authenticated viewers when the returned score reaches
+the separately configured `MODERATION_AUTO_BAN_THRESHOLD` (default `0.92`).
 
 `label` is `normal` below score `0.30`,
 `review` from `0.30` to below `0.60`, and `spam` at `0.60` or higher. These
@@ -93,8 +109,7 @@ cd apps/ai-service
 ```
 
 The script reports the toxicity confusion matrix at score threshold `0.60`,
-targeted-abuse confusion at score threshold `0.80`, FN/FP rates, warm-up time,
-and warm per-comment p50/p95/mean/max latency. The examples are hand-authored
+FN/FP rates, warm-up time, and warm per-comment p50/p95/mean/max latency. The examples are hand-authored
 smoke fixtures, not a representative or production benchmark. Model
 weights are not fine-tuned by this repository; any training or offline model
 adaptation requires a separately reviewed, consented dataset and GPU workflow.
@@ -121,14 +136,14 @@ The service returns an HTTP 200 analysis response:
 ```json
 {
   "spam_score": 0.08,
-  "targeted_abuse_score": 0.0,
   "label": "normal",
   "reason": null
 }
 ```
 
-`spam_score` and `targeted_abuse_score` are between 0 and 1, `label` is
-`normal`, `review`, or `spam`, and `reason` is nullable. FastAPI does not return a persisted comment `status`;
+`spam_score` is between 0 and 1, `label` is `normal`, `review`, or `spam`,
+and `reason` is nullable. These are the complete response fields. FastAPI does
+not return a persisted comment `status`;
 Laravel applies the room's threshold and chooses `published` or
 `pending_review`. The Laravel client timeout is configured with
 `AI_SERVICE_TIMEOUT` (seconds; default 3). On timeout, transport failure, or

@@ -10,7 +10,7 @@
   "evaluation_policy": {
     "toxic_categories": ["insult", "profanity", "personal_attack"],
     "prediction": "toxic when spam_score >= 0.60, matching the default Laravel room threshold",
-    "api_contract": ["spam_score", "targeted_abuse_score", "label", "reason"],
+    "api_contract": ["spam_score", "label", "reason"],
     "targeted_abuse_prediction": "targeted when targeted_abuse_score >= 0.80"
   },
   "cases": [

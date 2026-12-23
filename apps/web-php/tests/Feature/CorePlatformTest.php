@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\MockModerationClient;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -96,6 +97,64 @@ class CorePlatformTest extends TestCase
         $this->assertSame($usersBeforeRegistration + 1, DB::table('users')->count());
     }
 
+    public function test_login_throttle_is_scoped_by_normalized_email_and_ip_with_friendly_feedback(): void
+    {
+        config([
+            'auth.login_rate_limit' => 1,
+            'auth.login_ip_rate_limit' => 100,
+        ]);
+        $email = 'Viewer.Test@example.com';
+
+        $this->withServerVariables(['REMOTE_ADDR' => '26.237.45.10'])
+            ->post(route('login'), ['email' => $email, 'password' => 'wrong-password'])
+            ->assertRedirect()
+            ->assertSessionHasErrors(['email' => 'Thông tin đăng nhập không chính xác.']);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '26.237.45.10'])
+            ->post(route('login'), ['email' => 'another@example.com', 'password' => 'wrong-password'])
+            ->assertRedirect()
+            ->assertSessionHasErrors(['email' => 'Thông tin đăng nhập không chính xác.']);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '26.237.45.11'])
+            ->post(route('login'), ['email' => strtolower($email), 'password' => 'wrong-password'])
+            ->assertRedirect()
+            ->assertSessionHasErrors(['email' => 'Thông tin đăng nhập không chính xác.']);
+
+        $this->withServerVariables(['REMOTE_ADDR' => '26.237.45.10'])
+            ->post(route('login'), ['email' => strtolower($email), 'password' => 'wrong-password'])
+            ->assertRedirect(route('login'))
+            ->assertSessionHasErrors('email')
+            ->assertHeader('Retry-After');
+
+        $this->withServerVariables(['REMOTE_ADDR' => '26.237.45.10'])
+            ->get(route('login'))
+            ->assertOk()
+            ->assertSee('Bạn thao tác đăng nhập quá nhanh, vui lòng thử lại sau')
+            ->assertSee('giây.');
+    }
+
+    public function test_viewer_can_log_in_again_from_the_same_radmin_ip_after_logout(): void
+    {
+        config([
+            'auth.login_rate_limit' => 40,
+            'auth.login_ip_rate_limit' => 120,
+        ]);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+
+        foreach (range(1, 2) as $attempt) {
+            $this->withServerVariables(['REMOTE_ADDR' => '26.237.45.12'])
+                ->post(route('login'), [
+                    'email' => $viewer->email,
+                    'password' => 'password',
+                ])
+                ->assertRedirect(route('streams.index'));
+            $this->assertAuthenticatedAs($viewer);
+
+            $this->post(route('logout'))
+                ->assertRedirect(route('streams.index'));
+        }
+    }
+
     public function test_authenticated_user_can_open_stream_creation_form(): void
     {
         $user = User::factory()->create(['role' => 'streamer']);
@@ -105,7 +164,12 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertSee('Tạo & chuẩn bị Livestream')
             ->assertSee('href="'.route('streams.create').'"', false)
-            ->assertSee('name="spam_threshold"', false);
+            ->assertSee('name="threshold_level"', false)
+            ->assertSee('value="medium"', false)
+            ->assertSee('type="range"', false)
+            ->assertSee('Nhẹ')
+            ->assertSee('Trung bình')
+            ->assertSee('Rất cao');
     }
 
     public function test_viewer_cannot_open_stream_creation_form(): void
@@ -322,8 +386,9 @@ class CorePlatformTest extends TestCase
 
     public function test_whitespace_only_comments_are_rejected(): void
     {
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'whitespace-only')
@@ -338,8 +403,9 @@ class CorePlatformTest extends TestCase
     {
         $this->fakeModerationService();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'retry-key-1')
@@ -373,6 +439,7 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
+<<<<<<< HEAD
     public function test_comment_moderation_is_dispatched_without_blocking_the_post(): void
     {
         Queue::fake();
@@ -403,14 +470,185 @@ class CorePlatformTest extends TestCase
             'status' => 'pending_review',
             'moderation_source' => 'fallback_pending',
         ]);
+=======
+    public function test_comment_push_publishes_metadata_and_echoes_optimistic_correlation_id(): void
+    {
+        config([
+            'services.moderation.driver' => 'mock',
+            'services.chat_push.internal_url' => 'http://127.0.0.1:8002',
+            'services.chat_push.public_url' => 'http://26.237.45.72:8002',
+            'services.chat_push.secret' => 'test-only-push-secret',
+        ]);
+        Http::fake();
+
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream(User::factory()->create(['role' => 'streamer']));
+        $tempId = 'c0a80123-4567-4abc-8def-123456789abc';
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'push-comment-1')
+            ->postJson(route('streams.comments.store', $stream), [
+                'body' => 'A safe comment',
+                'client_temp_id' => $tempId,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('client_temp_id', $tempId);
+
+        Http::assertSent(function (Request $request) use ($stream): bool {
+            return $request->url() === 'http://127.0.0.1:8002/internal/events'
+                && $request->hasHeader('X-Chat-Push-Token', 'test-only-push-secret')
+                && $request['event'] === 'comment.created'
+                && $request['stream_id'] === $stream->id
+                && $request['visibility'] === 'public'
+                && ! array_key_exists('body', $request->data());
+        });
+        Http::assertSentCount(1);
+    }
+
+    public function test_chat_push_is_disabled_by_default_and_page_token_is_room_scoped(): void
+    {
+        config([
+            'services.chat_push.internal_url' => null,
+            'services.chat_push.public_url' => null,
+            'services.chat_push.secret' => null,
+        ]);
+        Http::fake();
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($owner);
+
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('data-push-url=""', false)
+            ->assertSee('data-push-token=""', false);
+        Http::assertNothingSent();
+
+        config([
+            'services.chat_push.internal_url' => 'http://127.0.0.1:8002',
+            'services.chat_push.public_url' => 'http://26.237.45.72:8002',
+            'services.chat_push.secret' => 'test-only-push-secret',
+        ]);
+        $response = $this->getJson(route('streams.comments.push-token', $stream))->assertOk();
+        $token = $response->json('token');
+        [$encodedClaims] = explode('.', $token);
+        $claims = json_decode(base64_decode(strtr($encodedClaims, '-_', '+/')), true);
+
+        $this->assertSame($stream->id, $claims['stream_id']);
+        $this->assertSame($viewer->id, $claims['user_id']);
+        $this->assertFalse($claims['can_inspect']);
+        $this->assertStringStartsWith('http://26.237.45.72:8002/streams/', $response->json('url'));
+        $this->assertStringNotContainsString('test-only-push-secret', $response->getContent());
+
+        $ownerResponse = $this->actingAs($owner)
+            ->getJson(route('streams.comments.push-token', $stream))
+            ->assertOk();
+        [$ownerEncodedClaims] = explode('.', $ownerResponse->json('token'));
+        $ownerClaims = json_decode(base64_decode(strtr($ownerEncodedClaims, '-_', '+/')), true);
+        $this->assertSame($stream->id, $ownerClaims['stream_id']);
+        $this->assertTrue($ownerClaims['can_inspect']);
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)
+            ->getJson(route('streams.comments.push-token', $stream))
+            ->assertOk()
+            ->assertJsonPath('url', $response->json('url'));
+
+        DB::table('channel_blocks')->insert([
+            'streamer_id' => $owner->id,
+            'blocked_user_id' => $viewer->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $this->actingAs($viewer)
+            ->getJson(route('streams.comments.push-token', $stream))
+            ->assertForbidden();
+    }
+
+    public function test_hide_delete_and_end_publish_room_scoped_change_notifications(): void
+    {
+        config([
+            'services.chat_push.internal_url' => 'http://127.0.0.1:8002',
+            'services.chat_push.public_url' => 'http://26.237.45.72:8002',
+            'services.chat_push.secret' => 'test-only-push-secret',
+        ]);
+        Http::fake();
+
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+        $comment = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => User::factory()->create(['role' => 'viewer'])->id,
+            'body' => 'Public comment',
+            'status' => 'published',
+            'moderation_source' => 'manual',
+            'idempotency_key' => 'push-mutation-comment',
+        ]);
+
+        $this->actingAs($owner)
+            ->patchJson(route('streams.comments.hide', [$stream, $comment]))
+            ->assertOk()
+            ->assertJsonPath('status', 'hidden');
+        $this->deleteJson(route('streams.comments.destroy', [$stream, $comment]))
+            ->assertOk()
+            ->assertJsonPath('deleted', true);
+        $this->patch(route('streams.end', $stream))->assertRedirect();
+
+        Http::assertSentCount(3);
+        Http::assertSent(fn (Request $request): bool => (
+            $request['event'] === 'comment.updated'
+            && $request['stream_id'] === $stream->id
+            && $request['previous_status'] === 'published'
+            && $request['status'] === 'hidden'
+            && $request['visibility'] === 'public'
+        ));
+        Http::assertSent(fn (Request $request): bool => (
+            $request['event'] === 'comment.deleted'
+            && $request['stream_id'] === $stream->id
+            && $request['deleted'] === true
+        ));
+        Http::assertSent(fn (Request $request): bool => (
+            $request['event'] === 'stream.status_changed'
+            && $request['stream_id'] === $stream->id
+            && $request['stream_status'] === 'ended'
+            && $request['is_live'] === false
+        ));
+    }
+
+    public function test_comment_rate_limit_is_per_user_with_a_separate_shared_ip_ceiling(): void
+    {
+        config([
+            'services.moderation.driver' => 'mock',
+            'services.chat.comment_rate_limit' => 1,
+            'services.chat.comment_ip_rate_limit' => 100,
+        ]);
+        $stream = $this->stream(User::factory()->create(['role' => 'streamer']));
+        $firstViewer = User::factory()->create(['role' => 'viewer']);
+        $secondViewer = User::factory()->create(['role' => 'viewer']);
+
+        $this->actingAs($firstViewer)
+            ->withHeader('Idempotency-Key', 'viewer-a-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'First comment'])
+            ->assertCreated();
+        $this->withHeader('Idempotency-Key', 'viewer-a-2')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Second comment'])
+            ->assertTooManyRequests()
+            ->assertJsonPath('retry_after', 60);
+        $this->actingAs($secondViewer)
+            ->withHeader('Idempotency-Key', 'viewer-b-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Another viewer'])
+            ->assertCreated();
+>>>>>>> dev-test-e2e
     }
 
     public function test_spam_pattern_is_held_for_moderation(): void
     {
         $this->fakeModerationService();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'spam-pattern-comment')
@@ -434,21 +672,17 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
-    public function test_high_confidence_targeted_abuse_blocks_immediately_but_spam_alone_does_not(): void
+    public function test_ai_score_at_auto_ban_threshold_hides_comment_and_blocks_viewer_but_fallback_does_not(): void
     {
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => function ($request) {
-                $isTargetedAbuse = str_starts_with($request['text'], 'Nói chuyện kiểu đó');
-                $isSpam = str_contains(mb_strtolower($request['text']), 'free money');
-                $spamScore = $isSpam ? 0.92 : 0.05;
+                $isSevereSpam = str_contains($request['text'], 'severe');
+                $spamScore = $isSevereSpam ? 0.92 : 0.05;
 
                 return Http::response([
                     'spam_score' => $spamScore,
-                    'targeted_abuse_score' => $isTargetedAbuse ? 0.80 : 0.0,
                     'label' => $spamScore >= 0.6 ? 'spam' : 'normal',
-                    'reason' => $isTargetedAbuse
-                        ? 'Công kích cá nhân nhắm vào streamer.'
-                        : ($isSpam ? 'Spam detected.' : null),
+                    'reason' => $isSevereSpam ? 'High-confidence spam.' : null,
                 ], 200);
             },
         ]);
@@ -459,24 +693,12 @@ class CorePlatformTest extends TestCase
         $viewer->subscriptions()->attach($streamer->id);
 
         $this->actingAs($viewer)
-            ->withHeader('Idempotency-Key', 'spam-does-not-auto-block')
-            ->postJson(route('streams.comments.store', $stream), ['body' => 'free money click here'])
-            ->assertCreated()
-            ->assertJsonPath('comment', null);
-
-        $this->assertDatabaseMissing('channel_blocks', [
-            'streamer_id' => $streamer->id,
-            'blocked_user_id' => $viewer->id,
-        ]);
-
-        $this->withHeader('Idempotency-Key', 'targeted-abuse-auto-block')
-            ->postJson(route('streams.comments.store', $stream), [
-                'body' => 'Nói chuyện kiểu đó đúng là hết cứu',
-            ])
+            ->withHeader('Idempotency-Key', 'auto-ban-severe')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'severe spam'])
             ->assertCreated()
             ->assertJsonPath('comment', null)
             ->assertJsonPath('auto_blocked', true)
-            ->assertJsonPath('message', 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.');
+            ->assertJsonPath('message', 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.');
 
         $this->assertDatabaseHas('channel_blocks', [
             'streamer_id' => $streamer->id,
@@ -486,14 +708,22 @@ class CorePlatformTest extends TestCase
             'streamer_id' => $streamer->id,
             'subscriber_id' => $viewer->id,
         ]);
-        $targetedComment = Comment::where('idempotency_key', 'targeted-abuse-auto-block')->firstOrFail();
-        $this->assertSame('pending_review', $targetedComment->status);
-        $this->assertDatabaseHas('moderation_logs', [
-            'comment_id' => $targetedComment->id,
-            'action' => 'auto_block',
-            'new_reason' => 'AI phát hiện công kích cá nhân nhắm vào streamer (độ tin cậy 0.80); tự động chặn khỏi kênh.',
-        ]);
+        $blockedComment = Comment::where('idempotency_key', 'auto-ban-severe')->firstOrFail();
+        $this->assertSame('hidden', $blockedComment->status);
+        $this->assertSame('ai', $blockedComment->moderation_source);
+        $autoBanLog = $blockedComment->moderationLogs()->firstOrFail();
+        $this->assertSame('auto_ban_triggered', $autoBanLog->action);
+        $this->assertSame([
+            'spam_score' => 0.92,
+            'applied_threshold' => 0.6,
+            'threshold_level' => 'medium',
+            'source' => 'ai',
+            'auto_ban_threshold' => 0.92,
+        ], $autoBanLog->metadata);
 
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertForbidden();
         $this->actingAs($viewer)
             ->getJson(route('streams.comments.poll', $stream))
             ->assertForbidden()
@@ -501,6 +731,89 @@ class CorePlatformTest extends TestCase
         $this->withHeader('Idempotency-Key', 'after-auto-block')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'Hello'])
             ->assertForbidden();
+
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertSee($viewer->name);
+        $this->actingAs($streamer)
+            ->delete(route('channels.blocks.destroy', [$streamer, $viewer]))
+            ->assertRedirect();
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk();
+
+        $fallbackOwner = User::factory()->create(['role' => 'streamer']);
+        $fallbackViewer = User::factory()->create(['role' => 'viewer']);
+        $fallbackStream = $this->stream($fallbackOwner);
+        $this->app->instance(ModerationClientInterface::class, new class implements ModerationClientInterface
+        {
+            public function moderate(array $payload): ModerationDecision
+            {
+                throw new \RuntimeException('simulated AI outage');
+            }
+        });
+
+        $this->actingAs($fallbackViewer)
+            ->withHeader('Idempotency-Key', 'fallback-never-auto-bans')
+            ->postJson(route('streams.comments.store', $fallbackStream), ['body' => 'severe fallback input'])
+            ->assertCreated()
+            ->assertJsonPath('auto_blocked', false)
+            ->assertJsonPath('comment', null);
+
+        $fallbackComment = Comment::where('idempotency_key', 'fallback-never-auto-bans')->firstOrFail();
+        $this->assertSame('pending_review', $fallbackComment->status);
+        $this->assertSame('fallback_pending', $fallbackComment->moderation_source);
+        $this->assertDatabaseMissing('channel_blocks', [
+            'streamer_id' => $fallbackOwner->id,
+            'blocked_user_id' => $fallbackViewer->id,
+        ]);
+        $fallbackLog = $fallbackComment->moderationLogs()->firstOrFail();
+        $this->assertSame('fallback', $fallbackLog->metadata['source']);
+        $this->assertNull($fallbackLog->metadata['spam_score']);
+    }
+
+    public function test_streamer_owner_and_admin_comments_publish_without_ai_moderation_or_auto_ban(): void
+    {
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => Http::response([
+                'spam_score' => 0.99,
+                'label' => 'spam',
+                'reason' => 'High-confidence spam.',
+            ], 200),
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($streamer)
+            ->withHeader('Idempotency-Key', 'streamer-not-auto-banned')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('auto_blocked', false);
+
+        $this->actingAs($admin)
+            ->withHeader('Idempotency-Key', 'admin-not-auto-banned')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'mọi người thế nào'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('auto_blocked', false);
+
+        foreach ([$streamer, $admin] as $author) {
+            $comment = Comment::where('idempotency_key', $author->hasRole('admin')
+                ? 'admin-not-auto-banned'
+                : 'streamer-not-auto-banned')->firstOrFail();
+            $this->assertSame('published', $comment->status);
+            $this->assertSame('manual', $comment->moderation_source);
+            $this->assertDatabaseMissing('channel_blocks', [
+                'streamer_id' => $streamer->id,
+                'blocked_user_id' => $author->id,
+            ]);
+        }
+
+        Http::assertNothingSent();
     }
 
     public function test_repeated_identical_comment_warns_once_then_blocks_on_third_send(): void
@@ -574,9 +887,10 @@ class CorePlatformTest extends TestCase
     {
         $this->fakeModerationService();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
         $moderator = User::factory()->create(['role' => 'moderator']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'obvious-spam-human-hide')
@@ -658,7 +972,7 @@ class CorePlatformTest extends TestCase
         $this->assertDatabaseHas('moderation_logs', [
             'comment_id' => $comment->id,
             'actor_id' => $moderator->id,
-            'action' => 'approve',
+            'action' => 'manual_approve',
             'old_status' => 'pending_review',
             'new_status' => 'published',
             'new_reason' => 'Reviewed',
@@ -685,6 +999,83 @@ class CorePlatformTest extends TestCase
             'new_status' => 'published',
         ]);
         $this->assertDatabaseCount('moderation_logs', 3);
+    }
+
+    public function test_streamer_and_admin_can_approve_pending_comments_and_polling_delivers_the_update(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $otherStreamer = User::factory()->create(['role' => 'streamer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+        $pending = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $viewer->id,
+            'body' => 'A pending comment to approve',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'streamer-approve-pending',
+        ]);
+
+        $this->actingAs($streamer)
+            ->patchJson($this->moderationUrl($pending, 'approve'), ['reason' => 'Checked'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('comment_id', $pending->id)
+            ->assertJsonPath('status', 'published')
+            ->assertJsonPath('deleted', false);
+
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $pending->id,
+            'actor_id' => $streamer->id,
+            'action' => 'manual_approve',
+            'old_status' => 'pending_review',
+            'new_status' => 'published',
+            'new_reason' => 'Checked',
+        ]);
+
+        $this->actingAs($viewer)
+            ->getJson(route('streams.comments.poll', [
+                'stream' => $stream,
+                'after_id' => $pending->id,
+                'after_moderation_log_id' => 0,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('comment_updates.0.id', $pending->id)
+            ->assertJsonPath('comment_updates.0.status', 'published');
+
+        $otherPending = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $viewer->id,
+            'body' => 'Another pending comment',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'other-streamer-approve-pending',
+        ]);
+        $this->actingAs($otherStreamer)
+            ->patchJson($this->moderationUrl($otherPending, 'approve'))
+            ->assertForbidden();
+
+        $adminPending = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $viewer->id,
+            'body' => 'Admin scoped pending comment',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
+            'idempotency_key' => 'admin-approve-pending',
+        ]);
+        $this->actingAs($admin)
+            ->patchJson($this->moderationUrl($adminPending, 'approve'))
+            ->assertOk()
+            ->assertJsonPath('status', 'published');
+
+        $this->actingAs($admin)
+            ->patchJson(route('moderation.comments.update', [
+                'comment' => $otherPending,
+                'action' => 'approve',
+                'stream_id' => $otherStreamer->id,
+            ]))
+            ->assertNotFound();
     }
 
     public function test_poll_delivers_approved_older_comments_and_removes_hidden_comments(): void
@@ -1118,7 +1509,10 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertSee('Hàng chờ kiểm duyệt')
             ->assertSee($this->moderationHistoryUrl($comment))
-            ->assertSee(route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve', 'stream_id' => $stream->id]));
+            ->assertSee(route('moderation.comments.update', ['comment' => $comment, 'action' => 'approve', 'stream_id' => $stream->id]))
+            ->assertSee('data-mutation-comment-id="'.$comment->id.'"', false)
+            ->assertSee('id="comment-feedback"', false)
+            ->assertSee('id="chat-poll-feedback"', false);
 
         $this->actingAs($streamer)
             ->getJson($this->moderationHistoryUrl($comment))
@@ -1383,8 +1777,9 @@ class CorePlatformTest extends TestCase
     {
         Log::spy();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
         $this->app->instance(ModerationClientInterface::class, new class implements ModerationClientInterface
         {
             public function moderate(array $payload): ModerationDecision
@@ -1432,8 +1827,9 @@ class CorePlatformTest extends TestCase
             ], 504),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'moderation-http-504')
@@ -1465,8 +1861,9 @@ class CorePlatformTest extends TestCase
             ], 200),
         ]);
 
-        $viewer = User::factory()->create(['role' => 'viewer', 'name' => 'Channel owner']);
-        $stream = $this->stream($viewer);
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Channel owner']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'http-moderation-published')
@@ -1494,6 +1891,38 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
+    public function test_low_threshold_publishes_a_normal_greeting_with_its_ai_audit_metadata(): void
+    {
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => Http::response([
+                'spam_score' => 0.05,
+                'label' => 'normal',
+                'reason' => null,
+            ]),
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+        $stream->update(['spam_threshold' => 0.80]);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'low-threshold-greeting')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published');
+
+        $comment = Comment::where('idempotency_key', 'low-threshold-greeting')->firstOrFail();
+        $log = $comment->moderationLogs()->latest('id')->firstOrFail();
+        $this->assertSame('ai', $comment->moderation_source);
+        $this->assertSame('ai_moderate', $log->action);
+        $this->assertSame('published', $log->new_status);
+        $this->assertEquals(0.05, $log->metadata['spam_score']);
+        $this->assertEquals(0.80, $log->metadata['applied_threshold']);
+        $this->assertSame('low', $log->metadata['threshold_level']);
+        $this->assertSame('ai', $log->metadata['source']);
+    }
+
     public function test_laravel_applies_the_threshold_and_never_uses_ai_status_to_hide_comments(): void
     {
         Http::fake([
@@ -1505,14 +1934,15 @@ class CorePlatformTest extends TestCase
                     'reason' => 'High spam likelihood.',
                 ])
                 ->push([
-                    'status' => 'pending_review',
                     'spam_score' => 0.05,
+                    'label' => 'normal',
                     'reason' => null,
                 ]),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'ai-high-score')
@@ -1541,8 +1971,9 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
-    public function test_maximum_room_threshold_still_holds_max_score_insults_for_review(): void
+    public function test_maximum_room_threshold_at_auto_ban_score_hides_comment(): void
     {
+        config(['services.moderation.auto_ban_threshold' => 1.0]);
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
                 'spam_score' => 1.0,
@@ -1550,22 +1981,24 @@ class CorePlatformTest extends TestCase
                 'reason' => 'Ngôn từ xúc phạm trực tiếp.',
             ], 200),
         ]);
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
         $stream->update(['spam_threshold' => 1.0]);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'max-score-insult')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'ngu'])
             ->assertCreated()
-            ->assertJsonPath('comment', null);
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true);
 
         $comment = Comment::where('idempotency_key', 'max-score-insult')->firstOrFail();
         $this->assertDatabaseHas('moderation_logs', [
             'comment_id' => $comment->id,
-            'action' => 'ai_moderate',
-            'new_status' => 'pending_review',
-            'new_reason' => 'AI label: spam. Ngôn từ xúc phạm trực tiếp.',
+            'action' => 'auto_ban_triggered',
+            'new_status' => 'hidden',
+            'new_reason' => 'AI spam_score 1.00 đạt ngưỡng tự động chặn 1.00. Ngôn từ xúc phạm trực tiếp.',
         ]);
     }
 
@@ -1579,8 +2012,9 @@ class CorePlatformTest extends TestCase
             ], 200),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'http-moderation-invalid')
@@ -1604,8 +2038,8 @@ class CorePlatformTest extends TestCase
         ]);
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
-                'status' => 'published',
                 'spam_score' => 0.05,
+                'label' => 'normal',
                 'reason' => null,
             ]),
         ]);
@@ -1937,7 +2371,7 @@ class CorePlatformTest extends TestCase
         $this->assertDatabaseHas('streams', ['id' => $stream->id, 'title' => $stream->title]);
     }
 
-    public function test_stream_owner_can_adjust_threshold_from_watch_page_slider(): void
+    public function test_stream_owner_can_adjust_threshold_from_watch_page_four_level_selector(): void
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
         $stream = $this->stream($streamer);
@@ -1945,22 +2379,111 @@ class CorePlatformTest extends TestCase
         $this->actingAs($streamer)
             ->get(route('streams.show', $stream))
             ->assertOk()
-            ->assertSee('id="spam_threshold"', false)
-            ->assertSee('type="range"', false);
+            ->assertSee('type="range"', false)
+            ->assertSee('min="0"', false)
+            ->assertSee('max="3"', false)
+            ->assertSee('data-threshold-control', false)
+            ->assertDontSee('type="radio" name="threshold_level"', false)
+            ->assertSee('data-threshold-level="low"', false)
+            ->assertSee('data-threshold-value="0.80"', false)
+            ->assertSee('data-threshold-level="medium"', false)
+            ->assertSee('data-threshold-value="0.60"', false)
+            ->assertSee('data-threshold-level="high"', false)
+            ->assertSee('data-threshold-value="0.40"', false)
+            ->assertSee('data-threshold-level="strict"', false)
+            ->assertSee('data-threshold-value="0.25"', false)
+            ->assertSee('Nhẹ')
+            ->assertSee('Trung bình')
+            ->assertSee('Cao')
+            ->assertSee('Rất cao');
 
-        $this->put(route('streams.update', $stream), [
-            'title' => $stream->title,
-            'description' => $stream->description,
-            'stream_source_url' => $stream->stream_source_url,
-            'is_live' => $stream->is_live,
-            'spam_threshold' => 0.72,
-        ])->assertRedirect(route('streams.show', $stream));
+        $this->actingAs($streamer)
+            ->patchJson(route('streams.threshold.update', $stream), ['threshold_level' => 'strict'])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('threshold_level', 'strict')
+            ->assertJsonPath('spam_threshold', 0.25);
 
         $this->assertDatabaseHas('streams', [
             'id' => $stream->id,
             'owner_id' => $streamer->id,
-            'spam_threshold' => '0.72',
+            'spam_threshold' => '0.25',
         ]);
+    }
+
+    public function test_each_saved_threshold_level_is_used_for_the_next_ai_decision(): void
+    {
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => function (Request $request) {
+                $threshold = (float) $request['threshold'];
+                $score = str_contains($request['text'], 'exact')
+                    ? $threshold
+                    : max(0, $threshold - 0.01);
+
+                return Http::response([
+                    'spam_score' => $score,
+                    'label' => $score >= 0.6 ? 'spam' : 'normal',
+                    'reason' => null,
+                ], 200);
+            },
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+        $levels = [
+            'low' => 0.80,
+            'medium' => 0.60,
+            'high' => 0.40,
+            'strict' => 0.25,
+        ];
+
+        foreach ($levels as $level => $threshold) {
+            $this->actingAs($streamer)
+                ->patchJson(route('streams.threshold.update', $stream), ['threshold_level' => $level])
+                ->assertOk()
+                ->assertJsonPath('spam_threshold', $threshold);
+
+            foreach (['below', 'exact'] as $comparison) {
+                $key = $level.'-'.$comparison;
+                $this->actingAs($viewer)
+                    ->withHeader('Idempotency-Key', $key)
+                    ->postJson(route('streams.comments.store', $stream), [
+                        'body' => $comparison.'-'.$level,
+                    ])
+                    ->assertCreated();
+
+                $comment = Comment::where('idempotency_key', $key)->firstOrFail();
+                $expectedStatus = $comparison === 'exact' ? 'pending_review' : 'published';
+                $this->assertSame($expectedStatus, $comment->status);
+
+                $log = $comment->moderationLogs()->firstOrFail();
+                $this->assertSame($threshold, $log->metadata['applied_threshold']);
+                $this->assertSame($level, $log->metadata['threshold_level']);
+                $this->assertSame('ai', $log->metadata['source']);
+                $this->assertSame($comparison === 'exact' ? $threshold : $threshold - 0.01, $log->metadata['spam_score']);
+            }
+        }
+
+    }
+
+    public function test_threshold_update_is_scoped_to_the_owner_or_admin(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $otherStreamer = User::factory()->create(['role' => 'streamer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($otherStreamer)
+            ->patchJson(route('streams.threshold.update', $stream), ['threshold_level' => 'high'])
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->patchJson(route('streams.threshold.update', $stream), ['threshold_level' => 'low'])
+            ->assertOk()
+            ->assertJsonPath('spam_threshold', 0.8);
+
+        $this->assertDatabaseHas('streams', ['id' => $stream->id, 'spam_threshold' => '0.80']);
     }
 
     public function test_stream_owner_can_save_threshold_as_json_from_watch_page(): void
@@ -2073,6 +2596,40 @@ class CorePlatformTest extends TestCase
             ->get(route('streams.show', $stream))
             ->assertSee(route('channels.subscribe', $streamer), false)
             ->assertSee('0 người đăng ký');
+    }
+
+    public function test_subscriber_mode_notice_is_hidden_from_subscribers_stream_owner_and_admin(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Chế độ chỉ dành cho người đăng ký kênh')
+            ->assertDontSee('Chỉ quản trị viên mới có thể thay đổi chế độ này.');
+
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Chế độ chỉ dành cho người đăng ký kênh');
+
+        $viewer->subscriptions()->attach($streamer->id);
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chế độ chỉ dành cho người đăng ký kênh');
+
+        $this->actingAs($streamer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chế độ chỉ dành cho người đăng ký kênh');
+
+        $this->actingAs($admin)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chế độ chỉ dành cho người đăng ký kênh');
     }
 
     public function test_streamer_can_hide_and_soft_delete_owned_content_but_not_another_channels(): void
@@ -2318,11 +2875,10 @@ class CorePlatformTest extends TestCase
                     || str_contains($text, 'crypto giveaway')
                     || str_contains($text, 'click here')
                     || preg_match('/(?:https?:\/\/\S+\s*){2,}/u', $text) === 1;
-                $spamScore = $isSpam ? 0.92 : 0.05;
+                $spamScore = $isSpam ? 0.90 : 0.05;
 
                 return Http::response([
                     'spam_score' => $spamScore,
-                    'targeted_abuse_score' => 0.0,
                     'label' => $isSpam ? 'spam' : 'normal',
                     'reason' => $isSpam ? 'Mock moderation detected a spam pattern.' : null,
                 ], 200);

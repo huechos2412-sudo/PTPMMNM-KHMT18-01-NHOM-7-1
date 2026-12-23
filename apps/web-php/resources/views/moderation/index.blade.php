@@ -85,6 +85,14 @@
                                         @else
                                             <span class="muted">Không có lý do AI trong lịch sử kiểm duyệt.</span>
                                         @endif
+                                        @if (isset($log->metadata['applied_threshold']))
+                                            <span class="muted">
+                                                Score {{ isset($log->metadata['spam_score']) ? number_format((float) $log->metadata['spam_score'], 2) : '—' }}
+                                                · Ngưỡng {{ number_format((float) $log->metadata['applied_threshold'], 2) }}
+                                                · {{ $log->metadata['threshold_level'] ?? '—' }}
+                                                · {{ $log->metadata['source'] ?? '—' }}
+                                            </span>
+                                        @endif
                                     </li>
                                 @endforeach
                             </ul>

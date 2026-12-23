@@ -1,0 +1,10 @@
+{
+    "python.defaultInterpreterPath": "${workspaceFolder}\\apps\\ai-service\\.venv\\Scripts\\python.exe",
+    "python-envs.pythonProjects": [
+        {
+            "path": "apps/ai-service",
+            "envManager": "ms-python.python:venv",
+            "packageManager": "ms-python.python:pip"
+        }
+    ]
+}

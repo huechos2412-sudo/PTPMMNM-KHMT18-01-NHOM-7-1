@@ -11,7 +11,10 @@ use App\Policies\CommentPolicy;
 use App\Policies\StreamPolicy;
 use App\Services\HttpModerationClient;
 use App\Services\MockModerationClient;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -36,6 +39,60 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('login', function (Request $request): array {
+            $email = mb_strtolower(trim((string) $request->input('email')));
+            $ipHash = hash('sha256', (string) $request->ip());
+            $emailIpHash = hash('sha256', $email.'|'.$request->ip());
+            $tooManyResponse = static function (Request $request, array $headers) {
+                $retryAfter = max(1, (int) ($headers['Retry-After'] ?? 60));
+                $response = redirect()
+                    ->route('login')
+                    ->withInput($request->only('email'))
+                    ->withErrors([
+                        'email' => "Bạn thao tác đăng nhập quá nhanh, vui lòng thử lại sau {$retryAfter} giây.",
+                    ]);
+                $response->headers->add($headers);
+
+                return $response;
+            };
+
+            return [
+                Limit::perMinute(max(1, (int) config('auth.login_rate_limit', 40)))
+                    ->by('email-ip:'.$emailIpHash)
+                    ->response($tooManyResponse),
+                Limit::perMinute(max(1, (int) config('auth.login_ip_rate_limit', 120)))
+                    ->by('ip:'.$ipHash)
+                    ->response($tooManyResponse),
+            ];
+        });
+
+        RateLimiter::for('comment-write', function (Request $request): array {
+            $userId = (string) ($request->user()?->getAuthIdentifier() ?? 'guest');
+            $routeStream = $request->route('stream');
+            $streamId = is_object($routeStream) && method_exists($routeStream, 'getKey')
+                ? (string) $routeStream->getKey()
+                : (is_scalar($routeStream) ? (string) $routeStream : 'unknown');
+            $ipHash = hash('sha256', (string) $request->ip());
+            $tooManyResponse = static function (Request $request, array $headers) {
+                $retryAfter = max(1, (int) ($headers['Retry-After'] ?? 60));
+                $response = response()->json([
+                    'message' => "Bạn gửi bình luận quá nhanh. Vui lòng thử lại sau {$retryAfter} giây.",
+                    'retry_after' => $retryAfter,
+                ], 429, $headers);
+
+                return $response;
+            };
+
+            return [
+                Limit::perMinute(max(1, (int) config('services.chat.comment_rate_limit', 30)))
+                    ->by('comment-user:'.$userId.':stream:'.$streamId)
+                    ->response($tooManyResponse),
+                Limit::perMinute(max(1, (int) config('services.chat.comment_ip_rate_limit', 300)))
+                    ->by('comment-ip:'.$ipHash)
+                    ->response($tooManyResponse),
+            ];
+        });
+
         Gate::before(fn ($user): ?bool => $user->hasRole('admin') ? true : null);
         Gate::policy(Stream::class, StreamPolicy::class);
         Gate::policy(Comment::class, CommentPolicy::class);

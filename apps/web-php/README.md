@@ -78,8 +78,11 @@ deploying. Public demo media URLs are used for the seed streams.
 - Role policies: admins bypass policies, moderators review comments, and
   streamers create/edit their own rooms including spam threshold.
 - Public room pages with MP4/HLS video sources, escaped Blade comments, private
-  pending-review notices for their author, and 1-second foreground cursor
-  polling (4 seconds when the tab is in the background).
+  pending-review notices for their author, and cursor polling every 3 seconds
+  in the foreground (4 seconds in the background). Polling failures use
+  exponential backoff with jitter up to 30 seconds and clear after a successful
+  response; cursor polling remains available when the optional push channel is
+  disabled or disconnected.
 - Idempotent authenticated comment submission with a generated
   `Idempotency-Key`; whitespace-only bodies are rejected.
 - `ModerationClientInterface` selects `MockModerationClient` or

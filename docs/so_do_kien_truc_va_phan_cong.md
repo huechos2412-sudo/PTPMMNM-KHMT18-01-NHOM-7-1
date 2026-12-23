@@ -24,7 +24,7 @@ flowchart LR
     Core -->|"Gửi nội dung cần kiểm duyệt"| Moderation
     External -->|"POST /api/v1/external/comments<br/>X-API-Key + Idempotency-Key"| Moderation
     Moderation -->|"comment + threshold<br/>timeout ngắn"| AI
-    AI -->|"spam_score + targeted_abuse_score<br/>+ label + reason"| Moderation
+    AI -->|"spam_score + label + reason"| Moderation
     Core <-->|"users, streams, comments"| DB
     Moderation <-->|"comments, moderation_logs,<br/>api_clients"| DB
     Delivery -. "kiểm thử và nghiệm thu" .-> Core

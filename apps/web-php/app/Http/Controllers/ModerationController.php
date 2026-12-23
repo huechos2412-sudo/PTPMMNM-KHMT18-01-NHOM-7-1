@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use App\Services\ChatPushService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -12,8 +13,12 @@ use Illuminate\Support\Facades\DB;
 
 class ModerationController extends Controller
 {
-    public function update(Request $request, Comment $comment, string $action): JsonResponse|RedirectResponse
-    {
+    public function update(
+        Request $request,
+        Comment $comment,
+        string $action,
+        ChatPushService $chatPush,
+    ): JsonResponse|RedirectResponse {
         abort_unless($request->filled('stream_id'), 403);
         $stream = Stream::query()->findOrFail($request->integer('stream_id'));
         abort_unless($stream->id === $comment->stream_id, 404);
@@ -33,9 +38,15 @@ class ModerationController extends Controller
             $reason = 'Streamer ẩn bình luận thủ công.';
         }
 
-        $updatedComment = DB::transaction(function () use ($comment, $request, $action, $nextStatus, $reason): Comment {
+        [$updatedComment, $oldStatus] = DB::transaction(function () use ($comment, $request, $action, $nextStatus, $reason): array {
             $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
             $oldStatus = $lockedComment->status;
+            if ($action === 'approve') {
+                abort_unless($oldStatus === 'pending_review', 409, 'Bình luận không còn ở trạng thái chờ duyệt.');
+            }
+            if ($action === 'restore') {
+                abort_unless($oldStatus === 'hidden', 409, 'Chỉ có thể khôi phục bình luận đang bị ẩn.');
+            }
             $oldReason = $lockedComment->moderationLogs()->orderByDesc('id')->value('new_reason');
 
             $lockedComment->update([
@@ -47,17 +58,20 @@ class ModerationController extends Controller
                 'comment_id' => $lockedComment->id,
                 'actor_id' => $request->user()->id,
                 'actor_role' => $request->user()->role,
-                'action' => $action === 'hide' && $request->user()->hasRole('streamer')
-                    ? 'manual_hide'
-                    : $action,
+                'action' => match ($action) {
+                    'approve' => 'manual_approve',
+                    'hide' => $request->user()->hasRole('streamer') ? 'manual_hide' : 'hide',
+                    'restore' => 'restore',
+                },
                 'old_status' => $oldStatus,
                 'new_status' => $nextStatus,
                 'old_reason' => $oldReason,
                 'new_reason' => $reason,
             ]);
 
-            return $lockedComment;
+            return [$lockedComment, $oldStatus];
         });
+        $chatPush->publishCommentChanged($stream, $updatedComment, 'comment.updated', $oldStatus);
 
         return $this->mutationResponse(
             $request,
@@ -67,8 +81,12 @@ class ModerationController extends Controller
         );
     }
 
-    public function hideComment(Request $request, Stream $stream, Comment $comment): JsonResponse|RedirectResponse
-    {
+    public function hideComment(
+        Request $request,
+        Stream $stream,
+        Comment $comment,
+        ChatPushService $chatPush,
+    ): JsonResponse|RedirectResponse {
         $this->authorizeManualCommentAction($request, $stream, $comment, 'hide');
         $validated = $request->validate([
             'reason' => ['nullable', 'string', 'max:500'],
@@ -77,7 +95,7 @@ class ModerationController extends Controller
             ? 'Admin ẩn bình luận thủ công.'
             : 'Streamer ẩn bình luận thủ công.');
 
-        $updatedComment = DB::transaction(function () use ($comment, $request, $reason): Comment {
+        [$updatedComment, $oldStatus] = DB::transaction(function () use ($comment, $request, $reason): array {
             $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
             $oldStatus = $lockedComment->status;
 
@@ -97,8 +115,9 @@ class ModerationController extends Controller
                 'new_reason' => $reason,
             ]);
 
-            return $lockedComment;
+            return [$lockedComment, $oldStatus];
         });
+        $chatPush->publishCommentChanged($stream, $updatedComment, 'comment.updated', $oldStatus);
 
         return $this->mutationResponse(
             $request,
@@ -108,8 +127,12 @@ class ModerationController extends Controller
         );
     }
 
-    public function deleteComment(Request $request, Stream $stream, Comment $comment): JsonResponse|RedirectResponse
-    {
+    public function deleteComment(
+        Request $request,
+        Stream $stream,
+        Comment $comment,
+        ChatPushService $chatPush,
+    ): JsonResponse|RedirectResponse {
         $this->authorizeManualCommentAction($request, $stream, $comment, 'delete');
         $validated = $request->validate([
             'reason' => ['nullable', 'string', 'max:500'],
@@ -118,7 +141,7 @@ class ModerationController extends Controller
             ? 'Admin xóa bình luận thủ công.'
             : 'Streamer xóa bình luận thủ công.');
 
-        $deletedComment = DB::transaction(function () use ($comment, $request, $reason): Comment {
+        [$deletedComment, $oldStatus] = DB::transaction(function () use ($comment, $request, $reason): array {
             $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
             $oldStatus = $lockedComment->status;
 
@@ -140,8 +163,9 @@ class ModerationController extends Controller
 
             $lockedComment->delete();
 
-            return $lockedComment;
+            return [$lockedComment, $oldStatus];
         });
+        $chatPush->publishCommentChanged($stream, $deletedComment, 'comment.deleted', $oldStatus, true);
 
         return $this->mutationResponse(
             $request,

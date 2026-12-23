@@ -7,6 +7,7 @@ use App\Jobs\ModerateComment;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
+use App\Services\ChatPushService;
 use App\Services\CommentModerationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,6 +19,7 @@ class CommentController extends Controller
         Stream $stream,
         ModerationClientInterface $moderationClient,
         CommentModerationService $commentModeration,
+        ChatPushService $chatPush,
     ): JsonResponse {
         if ($stream->isBlockedFor($request->user())) {
             return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
@@ -27,7 +29,11 @@ class CommentController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000', 'regex:/\S/u'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
+<<<<<<< HEAD
             'client_temp_id' => ['nullable', 'string', 'max:255'],
+=======
+            'client_temp_id' => ['nullable', 'uuid'],
+>>>>>>> dev-test-e2e
         ]);
 
         $key = $request->header('Idempotency-Key')
@@ -81,14 +87,24 @@ class CommentController extends Controller
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
         $comment = $comment->fresh('user:id,name,role');
+        if ($wasRecentlyCreated) {
+            $chatPush->publishCommentCreated(
+                $stream,
+                $comment,
+                $validated['client_temp_id'] ?? null,
+            );
+        }
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
-        $autoBlocked = $moderationOutcome?->autoBlocked ?? false;
         $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
         $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
+<<<<<<< HEAD
         $moderationFallback = $moderationOutcome !== null
             && $commentIsVisible
             && $comment->moderation_source === 'fallback_pending';
+=======
+        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked;
+>>>>>>> dev-test-e2e
 
         return response()->json([
             'comment' => $commentIsVisible
@@ -97,7 +113,7 @@ class CommentController extends Controller
             'message' => $repeatSpamBlocked
                 ? 'Bạn đã gửi bình luận giống nhau 3 lần. Bạn đã bị chặn khỏi kênh này.'
                 : ($autoBlocked
-                    ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
+                    ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.'
                     : ($repeatSpamWarning
                         ? 'Bạn đã gửi bình luận giống nhau 2 lần. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ chặn bạn khỏi kênh.'
                         : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'))),
@@ -105,8 +121,13 @@ class CommentController extends Controller
             'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
+<<<<<<< HEAD
             'moderation_fallback' => $moderationFallback,
             'client_temp_id' => $validated['client_temp_id'] ?? null,
+=======
+            'client_temp_id' => $validated['client_temp_id'] ?? null,
+            'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
+>>>>>>> dev-test-e2e
         ], $wasRecentlyCreated ? 201 : 200);
     }
 

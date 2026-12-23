@@ -8,11 +8,17 @@
         $isImage = ($stream->media_type ?? 'video') === 'image';
         $isHls = ! $isImage && str_ends_with(strtolower(parse_url($sourceUrl, PHP_URL_PATH) ?? ''), '.m3u8');
         $displaySource = str_starts_with($sourceUrl ?? '', '/') ? asset(ltrim($sourceUrl, '/')) : $sourceUrl;
+        $thresholdLevel = \App\Support\ModerationThresholdLevel::fromThreshold((float) $stream->spam_threshold);
         $statusLabels = [
             'published' => 'Đã duyệt',
             'pending_review' => 'Chờ duyệt',
             'hidden' => 'Đã ẩn',
         ];
+        $viewer = auth()->user();
+        $showSubscriberNotice = ! $viewer
+            || (! $viewer->hasRole('admin')
+                && $viewer->id !== $stream->owner_id
+                && ! $isSubscribed);
     @endphp
 
     <a class="back-link" href="{{ route('streams.index') }}">← Tất cả phòng</a>
@@ -27,8 +33,10 @@
         data-block-users-url="{{ auth()->user()?->hasRole('streamer') && auth()->id() === $stream->owner_id ? route('channels.blocks.index', $stream->owner) : '' }}"
         data-streamer-id="{{ $stream->owner_id }}"
         data-stream-id="{{ $stream->id }}"
-        data-current-user-name="{{ auth()->user()->name }}"
-        data-moderation-base="{{ url('/moderation/comments') }}">
+        data-moderation-base="{{ url('/moderation/comments') }}"
+        data-push-url="{{ $pushSettings['url'] }}"
+        data-push-token="{{ $pushSettings['token'] }}"
+        data-push-token-url="{{ route('streams.comments.push-token', $stream) }}">
         <div class="watch-column">
             <section class="watch-player" aria-label="Trình phát livestream">
                 @if ($isImage)
@@ -146,29 +154,19 @@
                     <section class="threshold-panel" aria-labelledby="spam-threshold-heading">
                         <div class="threshold-heading">
                             <div>
-                                <h2 id="spam-threshold-heading">Ngưỡng lọc spam</h2>
-                                <p class="muted">Áp dụng cho bình luận mới trong phòng này.</p>
+                                <h2 id="spam-threshold-heading">Ngưỡng lọc comment khiếm nhã</h2>
+                                <p class="muted">Áp dụng ngay cho bình luận mới.</p>
                             </div>
-                            <output class="threshold-value" for="spam_threshold" data-threshold-value>{{ number_format((float) old('spam_threshold', $stream->spam_threshold), 2) }}</output>
                         </div>
-                        <form class="threshold-control" method="POST" action="{{ route('streams.update', $stream) }}" data-threshold-control>
+                        <form class="threshold-control" method="POST" action="{{ route('streams.threshold.update', $stream) }}" data-threshold-control>
                             @csrf
-                            @method('PUT')
-                            <input type="hidden" name="title" value="{{ $stream->title }}">
-                            <input type="hidden" name="description" value="{{ $stream->description }}">
-                            <input type="hidden" name="stream_source_url" value="{{ $stream->stream_source_url }}">
-                            <input type="hidden" name="is_live" value="{{ $stream->is_live ? 1 : 0 }}">
-                            <input type="hidden" name="moderation_profile" value="{{ $stream->moderation_profile }}">
-                            <input type="hidden" name="audience_rating" value="{{ $stream->audience_rating }}">
-                            <input type="hidden" name="link_policy" value="{{ $stream->link_policy }}">
-                            <label class="sr-only" for="spam_threshold">Ngưỡng spam từ 0 đến 1</label>
-                            <input class="threshold-slider" id="spam_threshold" name="spam_threshold" type="range" min="0" max="1" step="0.01" value="{{ number_format((float) old('spam_threshold', $stream->spam_threshold), 2, '.', '') }}">
-                            <div class="threshold-scale" aria-hidden="true">
-                                <span>Chặt chẽ hơn · 0.00</span>
-                                <span>Ít chặt chẽ · 1.00</span>
-                            </div>
-                            <p class="threshold-hint" id="threshold-feedback" role="status">Ngưỡng thấp hơn sẽ đưa nhiều bình luận vào hàng chờ hơn.</p>
-                            <button type="submit">Lưu ngưỡng</button>
+                            @include('streams.partials.threshold-picker', [
+                                'selectedThresholdLevel' => $thresholdLevel,
+                                'ariaLabel' => 'Mức lọc comment khiếm nhã',
+                            ])
+                            <p class="threshold-hint" data-threshold-feedback role="status" aria-live="polite">
+                                {{ \App\Support\ModerationThresholdLevel::all()[$thresholdLevel]['label'] }} đang áp dụng.
+                            </p>
                         </form>
                     </section>
                 @endcan
@@ -244,6 +242,14 @@
                                     {{ $log->created_at?->format('d/m/Y H:i') }}
                                     · {{ $log->new_reason ?: ($log->old_reason ?: 'Không có lý do được ghi trong nhật ký này.') }}
                                 </span>
+                                @if (isset($log->metadata['applied_threshold']))
+                                    <span class="muted">
+                                        Score {{ isset($log->metadata['spam_score']) ? number_format((float) $log->metadata['spam_score'], 2) : '—' }}
+                                        · Ngưỡng {{ number_format((float) $log->metadata['applied_threshold'], 2) }}
+                                        · {{ $log->metadata['threshold_level'] ?? '—' }}
+                                        · {{ $log->metadata['source'] ?? '—' }}
+                                    </span>
+                                @endif
                             </div>
                             @if ($log->comment)
                                 <button class="quick-action" type="button" data-history-url="{{ route('moderation.comments.history', ['comment' => $log->comment, 'stream_id' => $stream->id]) }}">Chi tiết</button>
@@ -260,7 +266,7 @@
             <header class="chat-heading">
                 <div>
                     <h2>Trò chuyện trực tiếp</h2>
-                    <p class="muted">Chỉ bình luận đã duyệt · cập nhật mỗi giây</p>
+                    <p class="muted">Chỉ bình luận đã duyệt · tự đồng bộ</p>
                 </div>
                 <div class="chat-heading-right">
                     <span class="connection-badge is-live" id="live-connection" data-state="{{ $stream->is_live ? 'connecting' : 'disconnected' }}">
@@ -300,9 +306,10 @@
                             @if ($authorBadge)
                                 <span class="author-badge">{{ $authorBadge }}</span>
                             @endif
-                            @if ($canInspectModeration)
+                            @if ($canInspectModeration && $comment->status !== 'published')
                                 <span class="status-chip" data-status="{{ $comment->status }}">{{ $statusLabels[$comment->status] ?? $comment->status }}</span>
                             @endif
+                            <p class="comment-body">{{ $comment->body }}</p>
                             @include('streams.partials.comment-actions', [
                                 'comment' => $comment,
                                 'stream' => $stream,
@@ -313,6 +320,7 @@
                             ])
                         </div>
                         <p>{{ $comment->body }}</p>
+                        <time datetime="{{ $comment->created_at->toIso8601String() }}">{{ $comment->created_at->format('H:i') }}</time>
                     </article>
                 @empty
                     <p class="empty-chat" id="empty-chat">Chưa có bình luận. Hãy bắt đầu cuộc trò chuyện.</p>
@@ -323,22 +331,14 @@
             </button>
 
             <section class="chat-engagement" aria-label="Tương tác với buổi phát trực tiếp">
-                <div class="subscriber-mode">
-                    <span class="subscriber-mode-icon" aria-hidden="true">ⓘ</span>
-                    <div class="subscriber-mode-copy">
-                        <strong>Chế độ chỉ dành cho người đăng ký kênh</strong>
-                        @if (auth()->user()?->hasRole('admin'))
-                            <span class="subscriber-mode-note" data-subscriber-note>Đang tắt · Bản xem trước, chưa giới hạn người gửi.</span>
-                        @else
-                            <span class="subscriber-mode-note">Chỉ quản trị viên mới có thể thay đổi chế độ này.</span>
-                        @endif
+                @if ($showSubscriberNotice)
+                    <div class="subscriber-mode" role="status">
+                        <span class="subscriber-mode-icon" aria-hidden="true">ⓘ</span>
+                        <div class="subscriber-mode-copy">
+                            <strong>Chế độ chỉ dành cho người đăng ký kênh</strong>
+                        </div>
                     </div>
-                    @if (auth()->user()?->hasRole('admin'))
-                        <button class="subscriber-mode-toggle" type="button" aria-pressed="false" data-subscriber-toggle>
-                            <span data-subscriber-state>Tắt</span>
-                        </button>
-                    @endif
-                </div>
+                @endif
                 <div class="engagement-actions" role="group" aria-label="Quà tặng, ủng hộ và cảm xúc">
                     <button class="engagement-button" type="button" data-engagement-open="gifts" aria-label="Mở quà tặng" title="Quà tặng">
                         <span aria-hidden="true">🎁</span><span class="engagement-button-label">Quà tặng</span>
@@ -362,12 +362,15 @@
                         <span class="comment-avatar compose-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
                         <div class="comment-compose-fields">
                             <label class="sr-only" for="comment-body">Nội dung bình luận</label>
-                            <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." aria-describedby="comment-enter-help" required></textarea>
+                            <div class="comment-input-row">
+                                <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." aria-describedby="comment-enter-help" required></textarea>
+                                <button class="comment-submit" type="submit">Gửi</button>
+                            </div>
                             <div class="comment-form-footer">
                                 <span id="comment-feedback" class="muted" role="status"></span>
+                                <span id="chat-poll-feedback" class="chat-poll-feedback" role="status" aria-live="polite" hidden></span>
                                 <span class="comment-enter-hint" id="comment-enter-help">Enter gửi · Shift+Enter xuống dòng</span>
                                 <span class="character-count" id="comment-character-count">0/2000</span>
-                                <button type="submit">Gửi</button>
                             </div>
                         </div>
                     </div>
@@ -462,6 +465,6 @@
 @endpush
 
 @push('scripts')
-    <script src="{{ asset('js/comments.js') }}" defer></script>
+    <script type="module" src="{{ asset('js/comments.js') }}"></script>
     <script src="{{ asset('js/chat-engagement.js') }}" defer></script>
 @endpush
