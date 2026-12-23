@@ -64,24 +64,42 @@ class CommentController extends Controller
 
         $moderationOutcome = null;
         if ($comment->wasRecentlyCreated) {
-            $commentModeration->moderate($comment, $stream, $request->user()->id, $moderationClient);
+            $moderationOutcome = $commentModeration->moderate(
+                $comment,
+                $stream,
+                $request->user()->id,
+                $moderationClient,
+            );
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
         $comment = $comment->fresh('user:id,name,role');
+        if ($wasRecentlyCreated) {
+            $chatPush->publishCommentCreated(
+                $stream,
+                $comment,
+                $validated['client_temp_id'] ?? null,
+            );
+        }
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
-        $autoBlocked = $moderationOutcome?->autoBlocked ?? false;
         $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
         $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
+        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked;
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
-            'message' => $autoBlocked
-                ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
-                : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'),
+            'message' => $repeatSpamBlocked
+                ? 'Bạn đã gửi bình luận giống nhau 3 lần. Bạn đã bị chặn khỏi kênh này.'
+                : ($autoBlocked
+                    ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.'
+                    : ($repeatSpamWarning
+                        ? 'Bạn đã gửi bình luận giống nhau 2 lần. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ chặn bạn khỏi kênh.'
+                        : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'))),
+            'spam_warning' => $repeatSpamWarning,
+            'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
             'client_temp_id' => $validated['client_temp_id'] ?? null,

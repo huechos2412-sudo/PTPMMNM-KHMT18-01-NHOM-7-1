@@ -154,7 +154,7 @@
                     <section class="threshold-panel" aria-labelledby="spam-threshold-heading">
                         <div class="threshold-heading">
                             <div>
-                                <h2 id="spam-threshold-heading">Ngưỡng lọc spam</h2>
+                                <h2 id="spam-threshold-heading">Ngưỡng lọc comment khiếm nhã</h2>
                                 <p class="muted">Áp dụng ngay cho bình luận mới.</p>
                             </div>
                         </div>
@@ -162,7 +162,7 @@
                             @csrf
                             @include('streams.partials.threshold-picker', [
                                 'selectedThresholdLevel' => $thresholdLevel,
-                                'ariaLabel' => 'Mức lọc spam',
+                                'ariaLabel' => 'Mức lọc comment khiếm nhã',
                             ])
                             <p class="threshold-hint" data-threshold-feedback role="status" aria-live="polite">
                                 {{ \App\Support\ModerationThresholdLevel::all()[$thresholdLevel]['label'] }} đang áp dụng.
@@ -310,7 +310,6 @@
                                 <span class="status-chip" data-status="{{ $comment->status }}">{{ $statusLabels[$comment->status] ?? $comment->status }}</span>
                             @endif
                             <p class="comment-body">{{ $comment->body }}</p>
-                            <time datetime="{{ $comment->created_at->toIso8601String() }}" title="{{ $comment->created_at->format('d/m/Y H:i') }}">{{ $comment->created_at->format('H:i') }}</time>
                             @include('streams.partials.comment-actions', [
                                 'comment' => $comment,
                                 'stream' => $stream,

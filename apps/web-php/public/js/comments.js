@@ -424,16 +424,6 @@ import {
         content.textContent = comment.body || '';
         if (targetList === list) {
             head.append(content);
-            if (comment.created_at) {
-                const time = document.createElement('time');
-                time.dateTime = comment.created_at;
-                time.textContent = new Date(comment.created_at).toLocaleTimeString('vi-VN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                });
-                time.title = new Date(comment.created_at).toLocaleString('vi-VN');
-                head.append(time);
-            }
             if (actionMenu) head.append(actionMenu);
             element.append(head);
         } else {

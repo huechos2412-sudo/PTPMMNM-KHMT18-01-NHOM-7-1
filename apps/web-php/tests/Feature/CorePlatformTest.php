@@ -384,8 +384,9 @@ class CorePlatformTest extends TestCase
 
     public function test_whitespace_only_comments_are_rejected(): void
     {
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'whitespace-only')
@@ -400,8 +401,9 @@ class CorePlatformTest extends TestCase
     {
         $this->fakeModerationService();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'retry-key-1')
@@ -605,8 +607,9 @@ class CorePlatformTest extends TestCase
     {
         $this->fakeModerationService();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'spam-pattern-comment')
@@ -731,7 +734,7 @@ class CorePlatformTest extends TestCase
         $this->assertNull($fallbackLog->metadata['spam_score']);
     }
 
-    public function test_auto_ban_never_blocks_a_streamer_owner_or_an_admin_author(): void
+    public function test_streamer_owner_and_admin_comments_publish_without_ai_moderation_or_auto_ban(): void
     {
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
@@ -747,26 +750,31 @@ class CorePlatformTest extends TestCase
 
         $this->actingAs($streamer)
             ->withHeader('Idempotency-Key', 'streamer-not-auto-banned')
-            ->postJson(route('streams.comments.store', $stream), ['body' => 'severe text'])
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
             ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
             ->assertJsonPath('auto_blocked', false);
 
         $this->actingAs($admin)
             ->withHeader('Idempotency-Key', 'admin-not-auto-banned')
-            ->postJson(route('streams.comments.store', $stream), ['body' => 'severe text'])
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'mọi người thế nào'])
             ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
             ->assertJsonPath('auto_blocked', false);
 
         foreach ([$streamer, $admin] as $author) {
             $comment = Comment::where('idempotency_key', $author->hasRole('admin')
                 ? 'admin-not-auto-banned'
                 : 'streamer-not-auto-banned')->firstOrFail();
-            $this->assertSame('pending_review', $comment->status);
+            $this->assertSame('published', $comment->status);
+            $this->assertSame('manual', $comment->moderation_source);
             $this->assertDatabaseMissing('channel_blocks', [
                 'streamer_id' => $streamer->id,
                 'blocked_user_id' => $author->id,
             ]);
         }
+
+        Http::assertNothingSent();
     }
 
     public function test_repeated_identical_comment_warns_once_then_blocks_on_third_send(): void
@@ -840,9 +848,10 @@ class CorePlatformTest extends TestCase
     {
         $this->fakeModerationService();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
         $moderator = User::factory()->create(['role' => 'moderator']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'obvious-spam-human-hide')
@@ -1725,8 +1734,9 @@ class CorePlatformTest extends TestCase
     {
         Log::spy();
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
         $this->app->instance(ModerationClientInterface::class, new class implements ModerationClientInterface
         {
             public function moderate(array $payload): ModerationDecision
@@ -1774,8 +1784,9 @@ class CorePlatformTest extends TestCase
             ], 504),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'moderation-http-504')
@@ -1807,8 +1818,9 @@ class CorePlatformTest extends TestCase
             ], 200),
         ]);
 
-        $viewer = User::factory()->create(['role' => 'viewer', 'name' => 'Channel owner']);
-        $stream = $this->stream($viewer);
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Channel owner']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'http-moderation-published')
@@ -1846,13 +1858,14 @@ class CorePlatformTest extends TestCase
             ]),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
         $stream->update(['spam_threshold' => 0.80]);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'low-threshold-greeting')
-            ->postJson(route('streams.comments.store', $stream), ['body' => 'hello'])
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
             ->assertCreated()
             ->assertJsonPath('comment.status', 'published');
 
@@ -1884,8 +1897,9 @@ class CorePlatformTest extends TestCase
                 ]),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'ai-high-score')
@@ -1914,8 +1928,9 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
-    public function test_maximum_room_threshold_still_holds_max_score_insults_for_review(): void
+    public function test_maximum_room_threshold_at_auto_ban_score_hides_comment(): void
     {
+        config(['services.moderation.auto_ban_threshold' => 1.0]);
         Http::fake([
             'http://127.0.0.1:8001/v1/moderate' => Http::response([
                 'spam_score' => 1.0,
@@ -1923,22 +1938,24 @@ class CorePlatformTest extends TestCase
                 'reason' => 'Ngôn từ xúc phạm trực tiếp.',
             ], 200),
         ]);
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
         $stream->update(['spam_threshold' => 1.0]);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'max-score-insult')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'ngu'])
             ->assertCreated()
-            ->assertJsonPath('comment', null);
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true);
 
         $comment = Comment::where('idempotency_key', 'max-score-insult')->firstOrFail();
         $this->assertDatabaseHas('moderation_logs', [
             'comment_id' => $comment->id,
-            'action' => 'ai_moderate',
-            'new_status' => 'pending_review',
-            'new_reason' => 'AI label: spam. Ngôn từ xúc phạm trực tiếp.',
+            'action' => 'auto_ban_triggered',
+            'new_status' => 'hidden',
+            'new_reason' => 'AI spam_score 1.00 đạt ngưỡng tự động chặn 1.00. Ngôn từ xúc phạm trực tiếp.',
         ]);
     }
 
@@ -1952,8 +1969,9 @@ class CorePlatformTest extends TestCase
             ], 200),
         ]);
 
+        $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
+        $stream = $this->stream($streamer);
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'http-moderation-invalid')
@@ -2814,7 +2832,7 @@ class CorePlatformTest extends TestCase
                     || str_contains($text, 'crypto giveaway')
                     || str_contains($text, 'click here')
                     || preg_match('/(?:https?:\/\/\S+\s*){2,}/u', $text) === 1;
-                $spamScore = $isSpam ? 0.92 : 0.05;
+                $spamScore = $isSpam ? 0.90 : 0.05;
 
                 return Http::response([
                     'spam_score' => $spamScore,

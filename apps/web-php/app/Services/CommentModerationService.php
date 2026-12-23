@@ -22,7 +22,49 @@ class CommentModerationService
         Stream $stream,
         ?int $authorId,
         ModerationClientInterface $moderationClient,
-    ): void {
+    ): CommentModerationOutcome {
+        $repeatCount = $authorId === null
+            ? 0
+            : $stream->comments()
+                ->where('id', '<', $comment->id)
+                ->where('user_id', $authorId)
+                ->where('body', $comment->body)
+                ->count();
+
+        $stream->refresh();
+        $appliedThreshold = (float) $stream->spam_threshold;
+        $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
+        $author = $authorId === null ? null : User::query()->find($authorId);
+        $bypassAi = $authorId === $stream->owner_id
+            || $author?->hasRole('admin') === true;
+
+        if ($bypassAi) {
+            $bypassReason = $authorId === $stream->owner_id
+                ? 'Chủ kênh gửi bình luận trong phòng của mình; tự động công bố.'
+                : 'Admin có quyền quản lý phòng; tự động công bố.';
+            $this->persistDecision(
+                $comment,
+                status: 'published',
+                spamScore: null,
+                source: 'manual',
+                action: $authorId === $stream->owner_id ? 'owner_published' : 'admin_published',
+                reason: $bypassReason,
+                metadata: [
+                    'spam_score' => null,
+                    'applied_threshold' => $appliedThreshold,
+                    'threshold_level' => $thresholdLevel,
+                    'source' => 'manual',
+                ],
+            );
+
+            return new CommentModerationOutcome(
+                repeatSpamWarning: false,
+                autoBlocked: false,
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
+        }
+
         try {
             $recentHashes = $stream->comments()
                 ->where('id', '<', $comment->id)
@@ -48,9 +90,6 @@ class CommentModerationService
                 'repeat_count' => $repeatCount,
             ]);
         } catch (Throwable $exception) {
-            $stream->refresh();
-            $appliedThreshold = (float) $stream->spam_threshold;
-            $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
             $failureReason = $this->fallbackReason($exception);
             Log::warning('AI moderation failed; comment held for manual review.', [
                 'comment_id' => $comment->id,
@@ -82,8 +121,29 @@ class CommentModerationService
             );
         }
 
-        $requiresReview = $decision->spamScore >= (float) $stream->spam_threshold
-            || $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD;
+        $autoBanThreshold = $this->autoBanThreshold();
+        $autoBlocked = $authorId !== null
+            && $decision->spamScore >= $autoBanThreshold
+            && $this->persistAutomaticChannelBlock(
+                $comment,
+                $stream,
+                $authorId,
+                $decision,
+                $appliedThreshold,
+                $thresholdLevel,
+                $autoBanThreshold,
+            );
+        if ($autoBlocked) {
+            return new CommentModerationOutcome(
+                repeatSpamWarning: false,
+                autoBlocked: true,
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
+        }
+
+        $requiresReview = $decision->spamScore >= $appliedThreshold
+            || $repeatCount >= 1;
         $this->persistDecision(
             $comment,
             status: $requiresReview ? 'pending_review' : 'published',
@@ -91,27 +151,43 @@ class CommentModerationService
             source: 'ai',
             action: 'ai_moderate',
             reason: $this->decisionReason($decision),
+            metadata: [
+                'spam_score' => $decision->spamScore,
+                'applied_threshold' => $appliedThreshold,
+                'threshold_level' => $thresholdLevel,
+                'source' => 'ai',
+            ],
         );
 
-        if (
-            $authorId !== null
-            && $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD
-        ) {
-            $this->applyAutomaticChannelBlock(
+        $repeatSpamWarning = $repeatCount === 1;
+        if ($repeatSpamWarning) {
+            $this->persistRepeatSpamWarning($comment);
+        }
+
+        $repeatSpamBlocked = false;
+        if ($authorId !== null && $repeatCount >= 2) {
+            $repeatSpamBlocked = $this->applyAutomaticChannelBlock(
                 $comment,
                 $stream,
                 $authorId,
-                $decision->targetedAbuseScore,
+                'AI phát hiện bình luận giống nhau được gửi 3 lần; tự động chặn khỏi kênh.',
             );
         }
+
+        return new CommentModerationOutcome(
+            repeatSpamWarning: $repeatSpamWarning,
+            autoBlocked: false,
+            repeatSpamBlocked: $repeatSpamBlocked,
+            repeatCount: $repeatCount + 1,
+        );
     }
 
     private function applyAutomaticChannelBlock(
         Comment $comment,
         Stream $stream,
         int $authorId,
-        float $targetedAbuseScore,
-    ): void {
+        string $reason,
+    ): bool {
         $owner = $stream->owner()->first();
         $author = User::query()->find($authorId);
         if (
@@ -121,10 +197,10 @@ class CommentModerationService
             || $owner->id === $authorId
             || $owner->hasRole('admin')
         ) {
-            return;
+            return false;
         }
 
-        DB::transaction(function () use ($owner, $authorId, $comment, $targetedAbuseScore): void {
+        return DB::transaction(function () use ($owner, $authorId, $comment, $reason): bool {
             $inserted = DB::table('channel_blocks')->insertOrIgnore([
                 'streamer_id' => $owner->id,
                 'blocked_user_id' => $authorId,
@@ -132,7 +208,7 @@ class CommentModerationService
                 'updated_at' => now(),
             ]);
             if ($inserted === 0) {
-                return;
+                return false;
             }
 
             DB::table('channel_subscriptions')
@@ -148,10 +224,28 @@ class CommentModerationService
                 'old_status' => $comment->status,
                 'new_status' => $comment->status,
                 'old_reason' => null,
-                'new_reason' => sprintf(
-                    'AI phát hiện công kích cá nhân nhắm vào streamer (độ tin cậy %.2f); tự động chặn khỏi kênh.',
-                    $targetedAbuseScore,
-                ),
+                'new_reason' => $reason,
+            ]);
+
+            return true;
+        });
+    }
+
+    private function persistRepeatSpamWarning(Comment $comment): void
+    {
+        DB::transaction(function () use ($comment): void {
+            $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+            $oldReason = $lockedComment->moderationLogs()->latest('id')->value('new_reason');
+
+            ModerationLog::create([
+                'comment_id' => $lockedComment->id,
+                'actor_id' => null,
+                'actor_role' => 'system',
+                'action' => 'repeat_spam_warning',
+                'old_status' => $lockedComment->status,
+                'new_status' => $lockedComment->status,
+                'old_reason' => $oldReason,
+                'new_reason' => 'AI phát hiện bình luận giống nhau được gửi lần thứ 2; cảnh báo lần 1.',
             ]);
         });
     }

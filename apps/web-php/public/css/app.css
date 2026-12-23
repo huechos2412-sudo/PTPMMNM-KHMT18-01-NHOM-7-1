@@ -265,8 +265,8 @@ body[data-theme="light"] .sun-icon { display: block; }
 .chat-panel .filter-chip[aria-pressed="true"] { background: var(--text) !important; color: var(--bg) !important; }
 .chat-search { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 11px; min-height: 32px; padding: 6px 9px; width: 100%; }
 .comment-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 13px; scroll-behavior: auto; }
-.comment { border-bottom: 1px solid var(--line-soft); border-radius: 8px; padding: 4px 5px; position: relative; transition: background .14s ease, opacity .15s ease, transform .15s ease; }
-.comment:hover { background: var(--surface-raised); }
+.comment { border: 0; border-radius: 0; padding: 2px 0; position: relative; transition: opacity .15s ease, transform .15s ease; }
+.comment:hover { background: transparent; }
 .comment-removing { opacity: 0; transform: translateX(5px); }
 .comment[data-status="hidden"] { opacity: .62; }
 .comment-head { align-items: center; display: flex; gap: 7px; min-width: 0; }
@@ -280,8 +280,8 @@ body[data-theme="light"] .sun-icon { display: block; }
 .comment strong, .moderation-item strong { font-size: 11px; font-weight: 700; }
 .comment-author { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comment p, .moderation-item p { color: var(--text); font-size: 12px; line-height: 1.5; margin: 5px 0 3px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.comment-head > .comment-body { flex: 1 1 150px; margin: 0; min-width: 8ch; }
-.comment time { color: var(--text-faint); flex: 0 0 auto; font-size: 9px; font-variant-numeric: tabular-nums; }
+.comment-head > .comment-body { flex: 1 1 150px; line-height: 1.35; margin: 0; min-width: 8ch; }
+.comment time { display: none; }
 .status-chip { flex: 0 0 auto; font-size: 8px; letter-spacing: .02em; padding: 4px 6px; text-transform: none; }
 .status-chip[data-status="published"] { background: var(--success-soft); color: var(--success); }
 .status-chip[data-status="pending_review"] { background: var(--warning-soft); color: var(--warning); }
@@ -566,7 +566,7 @@ details li { line-height: 1.6; }
 .yt-header .icon-button{height:40px;width:40px}.yt-brand{align-items:center;color:var(--text);display:flex;font-size:20px;font-weight:800;gap:5px;letter-spacing:-1px}.yt-brand:hover{color:var(--text);text-decoration:none}
 .yt-brand-mark{background:#ff0033;border-radius:7px;height:20px;position:relative;width:28px}.yt-brand-mark span{border-bottom:5px solid transparent;border-left:8px solid #fff;border-top:5px solid transparent;left:11px;position:absolute;top:5px}
 .yt-search{display:flex;height:40px;min-width:0}.yt-search input{background:var(--surface);border:1px solid var(--line);border-radius:22px 0 0 22px;min-width:0;padding:0 16px;width:100%}.yt-search button{background:var(--surface-raised)!important;border:1px solid var(--line)!important;border-left:0!important;border-radius:0 22px 22px 0!important;color:var(--text)!important;min-height:40px!important;width:64px}.yt-search svg{height:21px;width:21px}
-.ai-status{align-items:center;color:var(--text-muted);display:inline-flex;font-size:11px;font-weight:700;gap:6px;height:40px;line-height:1;white-space:nowrap}.create-menu{position:relative}.create-button{align-items:center;background:var(--surface-raised)!important;border-radius:18px!important;color:var(--text)!important;display:inline-flex;height:40px;justify-content:center;line-height:1;min-height:40px!important;padding:0 16px!important}.create-button:hover{background:var(--surface-soft)!important}
+.ai-status{align-items:center;color:var(--text-muted);display:inline-flex;font-size:11px;font-weight:700;gap:6px;height:40px;line-height:1;white-space:nowrap}.create-menu{position:relative}.create-button{align-items:center;background:var(--surface-raised)!important;border-radius:18px!important;color:var(--text)!important;display:inline-flex;height:40px;justify-content:center;line-height:1;min-height:40px!important;padding:0 14px!important}.create-button:hover{background:var(--surface-soft)!important}
 .create-dropdown{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:6px;position:absolute;right:0;top:44px;width:240px;z-index:70}.create-dropdown a{border-radius:8px;color:var(--text);display:grid;padding:12px}.create-dropdown a:hover{background:var(--surface-raised);text-decoration:none}.create-dropdown span{color:var(--text-muted);font-size:12px;margin-top:3px}
 .account-menu{position:relative}.account-toggle.header-avatar{border:0;cursor:pointer;height:40px;min-height:40px;padding:0;width:40px}.account-dropdown{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:8px;position:absolute;right:0;top:48px;width:200px;z-index:80}.account-dropdown[hidden]{display:none}.account-name{border-bottom:1px solid var(--line);font-size:13px;font-weight:700;margin:0;padding:8px}.account-dropdown form{margin:0}.account-dropdown button{background:transparent;color:var(--text);justify-content:flex-start;width:100%}.account-dropdown button:hover{background:var(--surface-raised);color:var(--text)}
 .header-avatar{align-items:center;background:#5b65d8;border-radius:50%;color:#fff!important;display:inline-flex;height:32px;justify-content:center;text-transform:uppercase;width:32px}.login-button{border:1px solid var(--line);border-radius:18px;color:var(--accent)!important;padding:7px 13px}
