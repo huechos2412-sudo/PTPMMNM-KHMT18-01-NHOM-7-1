@@ -4,6 +4,7 @@ import {
     getPollingDelay,
     isTransientPollingError,
     reconcileCommentNode,
+    shouldShowPollingWarning,
 } from './chat-optimistic.js';
 
 (() => {
@@ -15,6 +16,7 @@ import {
     const canModerate = app.dataset.canModerate === 'true';
     const canManageComments = app.dataset.canManageComments === 'true';
     const canInspect = app.dataset.canInspect === 'true';
+    const currentUserId = Number(app.dataset.currentUserId || 0);
     const blockUsersUrl = app.dataset.blockUsersUrl || '';
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     let afterId = Number(app.dataset.afterId || 0);
@@ -36,6 +38,7 @@ import {
     let pushFlushTimer = null;
     let pushRetryCount = 0;
     let pollFailureCount = 0;
+    let pollWarningFailures = 0;
     const queuedPushEvents = [];
     const clientTempIdsByCommentId = new Map();
 
@@ -69,6 +72,18 @@ import {
         badge.dataset.state = state;
         const text = badge.querySelector('span:last-child');
         if (text) text.textContent = label;
+    }
+
+    function markConnectionHealthy() {
+        pollFailureCount = 0;
+        pollWarningFailures = 0;
+        const pollFeedback = document.getElementById('chat-poll-feedback');
+        if (pollFeedback) {
+            pollFeedback.hidden = true;
+            pollFeedback.textContent = '';
+            pollFeedback.removeAttribute('title');
+        }
+        setConnection('connected', pushConnected ? 'Chat realtime' : 'Kết nối ổn định');
     }
 
     function findOptimisticComment(tempId) {
@@ -335,7 +350,9 @@ import {
     }
 
     function renderComment(comment, targetList = list) {
-        if (comment.status !== 'published' && !canInspect) {
+        const isOwnPendingComment = comment.status === 'pending_review'
+            && Number(comment.author_id) === currentUserId;
+        if (comment.status !== 'published' && !canInspect && !isOwnPendingComment) {
             findComment(comment.id)?.remove();
             updateVisibleComments();
             return;
@@ -628,20 +645,16 @@ import {
             );
             app.dataset.afterId = String(afterId);
             app.dataset.moderationCursor = String(moderationCursor);
-            pollFailureCount = 0;
-            const pollFeedback = document.getElementById('chat-poll-feedback');
-            if (pollFeedback) {
-                pollFeedback.hidden = true;
-                pollFeedback.textContent = '';
-                pollFeedback.removeAttribute('title');
-            }
-            setConnection('connected', pushConnected ? 'Chat realtime' : 'Kết nối ổn định');
+            markConnectionHealthy();
             updateVisibleComments();
             updateModerationQueueState();
         } catch (error) {
             const transientFailure = isTransientPollingError(error);
             pollFailureCount = transientFailure
                 ? Math.min(5, pollFailureCount + 1)
+                : 0;
+            pollWarningFailures = transientFailure
+                ? Math.min(3, pollWarningFailures + 1)
                 : 0;
             const backoffDelay = transientFailure
                 ? Math.max(
@@ -661,12 +674,16 @@ import {
                         : (error instanceof TypeError ? 'offline' : 'error')));
             const retrySeconds = Math.max(1, Math.ceil(retryDelayMs / 1000));
             const pollFeedback = document.getElementById('chat-poll-feedback');
-            if (pollFeedback) {
+            if (pollFeedback && shouldShowPollingWarning(pollWarningFailures)) {
                 pollFeedback.textContent = `${errorCode} · ${retrySeconds}s`;
                 pollFeedback.title = `Không đồng bộ được bình luận (${errorCode}); thử lại sau ${retrySeconds} giây.`;
                 pollFeedback.hidden = false;
+            } else if (pollFeedback) {
+                pollFeedback.hidden = true;
             }
-            setConnection('disconnected', 'Đang đồng bộ lại');
+            if (shouldShowPollingWarning(pollWarningFailures)) {
+                setConnection('disconnected', 'Đang đồng bộ lại');
+            }
         } finally {
             window.clearTimeout(timeoutId);
             polling = false;
@@ -930,7 +947,14 @@ import {
                     : list;
                 renderComment(data.comment, targetList);
             } else {
-                removeOptimisticComment(clientTempId);
+                if (data.auto_blocked) {
+                    removeOptimisticComment(clientTempId);
+                } else if (data.comment_id) {
+                    clientTempIdsByCommentId.set(String(data.comment_id), clientTempId);
+                    const optimistic = findOptimisticComment(clientTempId);
+                    const state = optimistic?.querySelector('.comment-send-state');
+                    if (state) state.textContent = 'Đang chờ kiểm duyệt';
+                }
             }
             input.value = '';
             pendingKey = null;
@@ -944,6 +968,8 @@ import {
                 feedback.textContent = 'AI chưa phản hồi; bình luận được giữ để kiểm duyệt thủ công.';
                 showToast('Dịch vụ AI đang gián đoạn. Bình luận đã được chuyển sang hàng chờ kiểm duyệt.', 'error');
             }
+            markConnectionHealthy();
+            requestPoll();
         } catch (error) {
             removeOptimisticComment(clientTempId);
             feedback.textContent = commentRequestErrorMessage(error);

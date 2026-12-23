@@ -203,8 +203,11 @@ Polling vẫn hoạt động khi kênh push tùy chọn bị tắt hoặc mất 
 
 Cho buổi demo Radmin VPN, chạy
 `powershell -ExecutionPolicy Bypass -File .\scripts\start-demo.ps1` từ thư mục gốc. Script chỉ chạy trên git branch và
-Neon branch `dev-test-e2e`, dọn cache rồi khởi động FastAPI/Laravel; script
-không migrate hoặc seed database. `.neon` bị ignore và là cấu hình riêng từng
+Neon branch `dev-test-e2e`, dọn cache rồi khởi động FastAPI, queue worker và
+Laravel. Laravel demo dùng proxy Python threaded trên `0.0.0.0:8000`, cân bằng
+đến 4 worker PHP riêng trên `127.0.0.1:8010–8013`; nếu listener `8000` đã tồn
+tại, script không thay thế nó. Script không migrate hoặc seed database. `.neon`
+bị ignore và là cấu hình riêng từng
 máy, vì vậy hãy giữ nhánh đó ở `dev-test-e2e` và xác nhận `.env` của Laravel
 trỏ cùng nhánh trước khi xác nhận prompt an toàn trong script. Trên máy khác,
 dùng `neon checkout dev-test-e2e --no-env-pull` để đổi branch pointer mà không

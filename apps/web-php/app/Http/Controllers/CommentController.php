@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Contracts\ModerationClientInterface;
+use App\Jobs\ModerateComment;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
@@ -64,12 +65,25 @@ class CommentController extends Controller
 
         $moderationOutcome = null;
         if ($comment->wasRecentlyCreated) {
-            $moderationOutcome = $commentModeration->moderate(
-                $comment,
-                $stream,
-                $request->user()->id,
-                $moderationClient,
-            );
+            $user = $request->user();
+            $publishImmediately = $user->id === $stream->owner_id
+                || $user->hasRole('admin');
+
+            if ($publishImmediately || ! config('services.moderation.async', true)) {
+                $moderationOutcome = $commentModeration->moderate(
+                    $comment,
+                    $stream,
+                    $user->id,
+                    $moderationClient,
+                    $user,
+                );
+            } else {
+                ModerateComment::dispatch(
+                    $comment->id,
+                    $stream->id,
+                    $user->id,
+                );
+            }
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
@@ -102,6 +116,7 @@ class CommentController extends Controller
             'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
+            'comment_id' => $comment->id,
             'client_temp_id' => $validated['client_temp_id'] ?? null,
             'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
         ], $wasRecentlyCreated ? 201 : 200);
@@ -193,7 +208,7 @@ class CommentController extends Controller
     }
 
     /**
-     * @return array{id: int, author: string, body: string, status: string, created_at: ?string}
+     * @return array{id: int, author_id: ?int, author: string, body: string, status: string, created_at: ?string}
      */
     private function commentPayload(Comment $comment, int $streamOwnerId): array
     {
@@ -206,6 +221,7 @@ class CommentController extends Controller
 
         return [
             'id' => $comment->id,
+            'author_id' => $comment->user_id,
             'author' => $comment->user?->name ?? $comment->external_author_name ?? 'Khách',
             'author_badge' => $authorBadge,
             'body' => $comment->body,

@@ -54,7 +54,7 @@ credentials and keep `.env` out of source control.
    php artisan db:seed
    ```
 
-   The seeder creates demo accounts with a fixed development password. It blocks `APP_ENV=production` unless the explicit `ALLOW_DEMO_SEEDING=true` override is set; never enable that override on production. This guard does not replace checking the database target.
+   The seeder creates demo accounts and streams with a fixed development password. It blocks `APP_ENV=production` unless the explicit `ALLOW_DEMO_SEEDING=true` override is set; never enable that override on production. This guard does not replace checking the database target. Demo comments are intentionally not seeded by default; run `php artisan db:seed --class=Database\\Seeders\\DemoCommentSeeder` only for an explicit dev/test sample chat.
 
 7. Start the development server:
 

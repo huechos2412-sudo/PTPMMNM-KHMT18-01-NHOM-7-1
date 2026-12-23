@@ -41,3 +41,7 @@ export function getPollingDelay(pushConnected, pageHidden) {
     if (pageHidden) return pushConnected ? 15000 : 10000;
     return 2000;
 }
+
+export function shouldShowPollingWarning(consecutiveFailures) {
+    return Math.max(0, Number(consecutiveFailures) || 0) >= 2;
+}
