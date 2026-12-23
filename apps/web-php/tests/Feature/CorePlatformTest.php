@@ -12,6 +12,7 @@ use App\Models\Stream;
 use App\Models\User;
 use App\Services\MockModerationClient;
 use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\DemoCommentSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
@@ -31,11 +32,25 @@ class CorePlatformTest extends TestCase
 
         $this->assertDatabaseCount('users', 4);
         $this->assertDatabaseCount('streams', 2);
-        $this->assertDatabaseCount('comments', 4);
+        $this->assertDatabaseCount('comments', 0);
 
         foreach (['admin', 'moderator', 'streamer', 'viewer'] as $role) {
             $this->assertDatabaseHas('users', ['role' => $role]);
         }
+    }
+
+    public function test_demo_comment_seeder_is_explicit_and_repeatable(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $this->seed(DemoCommentSeeder::class);
+        $this->seed(DemoCommentSeeder::class);
+
+        $this->assertDatabaseCount('comments', 4);
+        $this->assertDatabaseHas('comments', [
+            'idempotency_key' => 'seed-stream-1-comment-0',
+            'body' => 'Chào mọi người, chất lượng video rất ổn!',
+            'status' => 'published',
+        ]);
     }
 
     public function test_database_seeder_refuses_to_create_demo_accounts_in_production(): void
@@ -437,6 +452,31 @@ class CorePlatformTest extends TestCase
             'new_status' => 'published',
             'actor_id' => null,
         ]);
+    }
+
+    public function test_viewer_moderation_is_dispatched_async_and_returns_pending_immediately(): void
+    {
+        Queue::fake();
+        config(['services.moderation.async' => true]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'async-moderation')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('moderation_fallback', false);
+
+        $comment = Comment::where('idempotency_key', 'async-moderation')->firstOrFail();
+        $this->assertSame('pending_review', $comment->status);
+        Queue::assertPushed(ModerateComment::class, fn (ModerateComment $job): bool =>
+            $job->commentId === $comment->id
+            && $job->streamId === $stream->id
+            && $job->authorId === $viewer->id
+        );
     }
 
     public function test_comment_push_publishes_metadata_and_echoes_optimistic_correlation_id(): void

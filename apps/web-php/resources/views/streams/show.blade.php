@@ -14,6 +14,10 @@
             'pending_review' => 'Chờ duyệt',
             'hidden' => 'Đã ẩn',
         ];
+        $commentsJsPath = public_path('js/comments.js');
+        $chatEngagementJsPath = public_path('js/chat-engagement.js');
+        $commentsJsVersion = file_exists($commentsJsPath) ? filemtime($commentsJsPath) : null;
+        $chatEngagementJsVersion = file_exists($chatEngagementJsPath) ? filemtime($chatEngagementJsPath) : null;
         $viewer = auth()->user();
         $showSubscriberNotice = ! $viewer
             || (! $viewer->hasRole('admin')
@@ -30,6 +34,7 @@
         data-can-moderate="{{ $canModerate ? 'true' : 'false' }}"
         data-can-manage-comments="{{ $canManageComments ? 'true' : 'false' }}"
         data-can-inspect="{{ $canInspectModeration ? 'true' : 'false' }}"
+        data-current-user-id="{{ auth()->id() }}"
         data-block-users-url="{{ auth()->user()?->hasRole('streamer') && auth()->id() === $stream->owner_id ? route('channels.blocks.index', $stream->owner) : '' }}"
         data-streamer-id="{{ $stream->owner_id }}"
         data-stream-id="{{ $stream->id }}"
@@ -465,6 +470,6 @@
 @endpush
 
 @push('scripts')
-    <script type="module" src="{{ asset('js/comments.js') }}"></script>
-    <script src="{{ asset('js/chat-engagement.js') }}" defer></script>
+    <script type="module" src="{{ asset('js/comments.js') }}{{ $commentsJsVersion ? '?v='.$commentsJsVersion : '' }}"></script>
+    <script src="{{ asset('js/chat-engagement.js') }}{{ $chatEngagementJsVersion ? '?v='.$chatEngagementJsVersion : '' }}" defer></script>
 @endpush

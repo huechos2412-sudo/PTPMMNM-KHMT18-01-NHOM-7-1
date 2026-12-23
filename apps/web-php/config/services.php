@@ -22,6 +22,8 @@ return [
         'driver' => env('MODERATION_DRIVER', 'http'),
         'url' => env('AI_SERVICE_URL', 'http://127.0.0.1:8001'),
         'timeout' => (int) env('AI_SERVICE_TIMEOUT', 3),
+        'connect_timeout' => (int) env('AI_SERVICE_CONNECT_TIMEOUT', 1),
+        'async' => (bool) env('MODERATION_ASYNC', true),
         'auto_ban_threshold' => (float) env('MODERATION_AUTO_BAN_THRESHOLD', 0.92),
     ],
 

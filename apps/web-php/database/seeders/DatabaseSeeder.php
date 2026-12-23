@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\Comment;
 use App\Models\Stream;
 use App\Models\User;
 use Illuminate\Database\Seeder;
@@ -38,7 +37,6 @@ class DatabaseSeeder extends Seeder
         }
 
         $streamer = User::where('email', 'streamer@example.com')->firstOrFail();
-        $viewer = User::where('email', 'viewer@example.com')->firstOrFail();
         $streams = [
             [
                 'title' => 'Phòng thử nghiệm MP4',
@@ -64,24 +62,6 @@ class DatabaseSeeder extends Seeder
                 $attributes,
             );
 
-            $samples = [
-                ['body' => 'Chào mọi người, chất lượng video rất ổn!', 'status' => 'published'],
-                ['body' => 'free money click here', 'status' => 'pending_review'],
-            ];
-
-            foreach ($samples as $index => $sample) {
-                Comment::updateOrCreate(
-                    ['idempotency_key' => "seed-stream-{$stream->id}-comment-{$index}"],
-                    [
-                        'stream_id' => $stream->id,
-                        'user_id' => $viewer->id,
-                        'body' => $sample['body'],
-                        'status' => $sample['status'],
-                        'spam_score' => $index === 0 ? 0.05 : 0.92,
-                        'moderation_source' => 'ai',
-                    ],
-                );
-            }
         }
     }
 }

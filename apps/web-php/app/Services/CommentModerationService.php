@@ -22,6 +22,7 @@ class CommentModerationService
         Stream $stream,
         ?int $authorId,
         ModerationClientInterface $moderationClient,
+        ?User $author = null,
     ): CommentModerationOutcome {
         $repeatCount = $authorId === null
             ? 0
@@ -31,10 +32,8 @@ class CommentModerationService
                 ->where('body', $comment->body)
                 ->count();
 
-        $stream->refresh();
         $appliedThreshold = (float) $stream->spam_threshold;
         $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
-        $author = $authorId === null ? null : User::query()->find($authorId);
         $bypassAi = $authorId === $stream->owner_id
             || $author?->hasRole('admin') === true;
 
@@ -391,23 +390,19 @@ class CommentModerationService
         array $metadata,
     ): void {
         DB::transaction(function () use ($comment, $status, $spamScore, $source, $action, $reason, $metadata): void {
-            $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
-            $oldStatus = $lockedComment->status;
-            $oldReason = $lockedComment->moderationLogs()->latest('id')->value('new_reason');
-
-            $lockedComment->forceFill([
+            Comment::query()->whereKey($comment->id)->update([
                 'status' => $status,
                 'spam_score' => $spamScore,
                 'moderation_source' => $source,
-            ])->save();
+            ]);
 
             ModerationLog::create([
-                'comment_id' => $lockedComment->id,
+                'comment_id' => $comment->id,
                 'actor_id' => null,
                 'action' => $action,
-                'old_status' => $oldStatus,
+                'old_status' => 'pending_review',
                 'new_status' => $status,
-                'old_reason' => $oldReason,
+                'old_reason' => null,
                 'new_reason' => $reason,
                 'metadata' => $metadata,
             ]);

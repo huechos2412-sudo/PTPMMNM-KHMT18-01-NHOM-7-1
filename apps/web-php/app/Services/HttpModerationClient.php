@@ -12,8 +12,10 @@ class HttpModerationClient implements ModerationClientInterface
     {
         $baseUrl = rtrim((string) config('services.moderation.url'), '/');
         $timeout = max(1, (int) config('services.moderation.timeout', 3));
+        $connectTimeout = max(1, (int) config('services.moderation.connect_timeout', 1));
 
         $response = Http::timeout($timeout)
+            ->connectTimeout($connectTimeout)
             ->acceptJson()
             ->post($baseUrl.'/v1/moderate', $payload);
 

@@ -270,7 +270,7 @@ body[data-theme="light"] .sun-icon { display: block; }
 .comment-removing { opacity: 0; transform: translateX(5px); }
 .comment[data-status="hidden"] { opacity: .62; }
 .comment-head { align-items: center; display: flex; gap: 7px; min-width: 0; }
-.comment .comment-head { align-items: baseline; flex-wrap: wrap; gap: 2px 5px; }
+.comment .comment-head { align-items: baseline; flex-wrap: nowrap; gap: 2px 5px; }
 .comment-send-state { color: var(--text-faint); font-size: 10px; margin-left: auto; }
 .comment.is-optimistic { opacity: .76; }
 .comment-avatar { align-items: center; align-self: center; background: #4a5b88; border-radius: 50%; color: #fff; display: inline-flex; flex: 0 0 auto; font-size: 9px; font-weight: 750; height: 24px; justify-content: center; width: 24px; }
@@ -287,7 +287,7 @@ body[data-theme="light"] .sun-icon { display: block; }
 .status-chip[data-status="hidden"] { background: var(--danger-soft); color: var(--danger); }
 .pending-comment { background: var(--warning-soft); }
 .pending-comment p { color: var(--warning); }
-.comment-action-wrap { align-items: center; display: inline-flex; flex: 0 0 auto; margin-left: auto; }
+.comment-action-wrap { align-items: center; align-self: flex-start; display: inline-flex; flex: 0 0 auto; margin-left: 0; }
 .comment-menu-trigger { align-items: center; background: transparent; border: 0; border-radius: 50%; color: var(--text-muted); display: inline-flex; flex: 0 0 28px; font-size: 19px; height: 28px; justify-content: center; min-height: 28px; opacity: 0; padding: 0; width: 28px; }
 .comment-menu-trigger:hover, .comment-menu-trigger[aria-expanded="true"], .comment-action-wrap:focus-within .comment-menu-trigger, .comment:hover .comment-menu-trigger, .moderation-item:hover .comment-menu-trigger, .moderation-item:focus-within .comment-menu-trigger { background: var(--surface-soft); color: var(--text); opacity: 1; }
 .comment-action-menu { background: var(--surface-raised); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 14px 36px rgb(0 0 0 / 42%); display: grid; gap: 2px; max-width: calc(100vw - 16px); overflow-y: auto; overscroll-behavior: contain; padding: 5px; position: fixed; z-index: 1000; }

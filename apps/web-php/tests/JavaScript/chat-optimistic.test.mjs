@@ -6,6 +6,7 @@ import {
     getPollingDelay,
     isTransientPollingError,
     reconcileCommentNode,
+    shouldShowPollingWarning,
 } from '../../public/js/chat-optimistic.js';
 
 test('exponential backoff is jittered and capped at 30 seconds by default', () => {
@@ -82,4 +83,11 @@ test('only network, rate-limit, timeout, and server failures grow polling backof
     assert.equal(isTransientPollingError({ httpStatus: 503 }), true);
     assert.equal(isTransientPollingError({ httpStatus: 404 }), false);
     assert.equal(isTransientPollingError({ httpStatus: 419 }), false);
+});
+
+test('polling warning waits for two consecutive transient failures', () => {
+    assert.equal(shouldShowPollingWarning(0), false);
+    assert.equal(shouldShowPollingWarning(1), false);
+    assert.equal(shouldShowPollingWarning(2), true);
+    assert.equal(shouldShowPollingWarning(3), true);
 });

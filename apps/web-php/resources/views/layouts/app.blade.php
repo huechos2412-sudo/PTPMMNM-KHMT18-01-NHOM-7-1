@@ -1,11 +1,17 @@
 <!DOCTYPE html>
 <html lang="vi" data-theme="dark">
 <head>
+    @php
+        $appCssPath = public_path('css/app.css');
+        $appUiJsPath = public_path('js/app-ui.js');
+        $appCssVersion = file_exists($appCssPath) ? filemtime($appCssPath) : null;
+        $appUiJsVersion = file_exists($appUiJsPath) ? filemtime($appUiJsPath) : null;
+    @endphp
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'LiveGuard · Livestream Moderation')</title>
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}{{ $appCssVersion ? '?v='.$appCssVersion : '' }}">
     @stack('head')
 </head>
 <body data-theme="dark">
@@ -131,7 +137,7 @@
         @yield('content')
     </main>
     @stack('overlays')
-    <script src="{{ asset('js/app-ui.js') }}" defer></script>
+    <script src="{{ asset('js/app-ui.js') }}{{ $appUiJsVersion ? '?v='.$appUiJsVersion : '' }}" defer></script>
     @vite('resources/js/app.js')
     @stack('scripts')
 </body>

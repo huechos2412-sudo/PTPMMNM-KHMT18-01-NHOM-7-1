@@ -65,20 +65,12 @@ class CommentController extends Controller
 
         $moderationOutcome = null;
         if ($comment->wasRecentlyCreated) {
-            if (config('services.moderation.async', true)) {
-                ModerateComment::dispatch(
-                    $comment->id,
-                    $stream->id,
-                    $request->user()->id,
-                );
-            } else {
-                $moderationOutcome = $commentModeration->moderate(
-                    $comment,
-                    $stream,
-                    $request->user()->id,
-                    $moderationClient,
-                );
-            }
+            $moderationOutcome = $commentModeration->moderate(
+                $comment,
+                $stream,
+                $request->user()->id,
+                $moderationClient,
+            );
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
@@ -110,6 +102,7 @@ class CommentController extends Controller
             'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
+            'client_temp_id' => $validated['client_temp_id'] ?? null,
             'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
         ], $wasRecentlyCreated ? 201 : 200);
     }
@@ -200,7 +193,7 @@ class CommentController extends Controller
     }
 
     /**
-     * @return array{id: int, author: string, body: string, status: string, created_at: ?string}
+     * @return array{id: int, author_id: ?int, author: string, body: string, status: string, created_at: ?string}
      */
     private function commentPayload(Comment $comment, int $streamOwnerId): array
     {
@@ -213,6 +206,7 @@ class CommentController extends Controller
 
         return [
             'id' => $comment->id,
+            'author_id' => $comment->user_id,
             'author' => $comment->user?->name ?? $comment->external_author_name ?? 'Khách',
             'author_badge' => $authorBadge,
             'body' => $comment->body,

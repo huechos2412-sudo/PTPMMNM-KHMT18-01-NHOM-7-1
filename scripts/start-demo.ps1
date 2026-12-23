@@ -1,3 +1,7 @@
+param(
+    [switch]$RestartProxy,
+    [switch]$CheckOnly
+)
 $ErrorActionPreference = 'Stop'
 
 $expectedBranch = 'dev-test-e2e'
@@ -6,9 +10,69 @@ $aiServicePath = Join-Path $repoRoot 'apps\ai-service'
 $webAppPath = Join-Path $repoRoot 'apps\web-php'
 $pythonPath = Join-Path $aiServicePath '.venv\Scripts\python.exe'
 $artisanPath = Join-Path $webAppPath 'artisan'
+$proxyScriptPath = Join-Path $repoRoot 'scripts\demo-proxy.py'
 $neonPath = Join-Path $repoRoot '.neon'
 $envPath = Join-Path $webAppPath '.env'
+$backendPorts = @(8010, 8011, 8012, 8013)
+$env:MODERATION_ASYNC = 'true'
+$env:DB_PERSISTENT = 'true'
 
+function Get-DemoPortListeners([int]$port) {
+    return @(
+        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+            Select-Object LocalAddress, LocalPort, OwningProcess
+    )
+}
+
+function Get-DemoProxyProcess([int]$processId, [string]$scriptPath) {
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$processId" -ErrorAction SilentlyContinue
+    if (-not $process) {
+        return $null
+    }
+
+    $commandLine = [string] $process.CommandLine
+    $isDemoProxy = $commandLine -match '(?i)(demo-proxy\.py|scripts\\demo-proxy\.py)'
+    if (-not $isDemoProxy) {
+        return $null
+    }
+
+    $scriptLastWrite = (Get-Item $scriptPath).LastWriteTime
+    $processStarted = [datetime] $process.CreationDate
+    $matchesCurrentScript = $commandLine -match [regex]::Escape($scriptPath)
+    $parentProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ParentProcessId)" -ErrorAction SilentlyContinue
+    $parentCommandLine = [string] $parentProcess.CommandLine
+    $parentIsDemoProxy = $parentCommandLine -match '(?i)(demo-proxy\.py|scripts\\demo-proxy\.py)'
+
+    return [pscustomobject]@{
+        Pid = $processId
+        CommandLine = $commandLine
+        IsCurrent = $matchesCurrentScript -and $processStarted -ge $scriptLastWrite
+        ParentPid = if ($parentIsDemoProxy) { [int] $process.ParentProcessId } else { $null }
+    }
+}
+
+if ($CheckOnly) {
+    Write-Host 'Check-only mode: no cache, process, or listener was changed.'
+    foreach ($port in (@(8000, 8001) + $backendPorts)) {
+        $listeners = Get-DemoPortListeners $port
+        if ($listeners.Count -eq 0) {
+            Write-Host "TCP ${port}: not listening"
+        } else {
+            $listeners | ForEach-Object {
+                Write-Host "TCP ${port}: PID $($_.OwningProcess) at $($_.LocalAddress)"
+            }
+
+        }
+    }
+    foreach ($listener in (Get-DemoPortListeners 8000)) {
+        $proxyProcess = Get-DemoProxyProcess $listener.OwningProcess $proxyScriptPath
+        if ($proxyProcess) {
+            $versionState = if ($proxyProcess.IsCurrent) { 'current' } else { 'stale or mismatched' }
+            Write-Host "Port 8000 demo proxy PID: $($proxyProcess.Pid) ($versionState)"
+        }
+    }
+    exit 0
+}
 $gitBranch = (& git -C $repoRoot branch --show-current).Trim()
 if ($LASTEXITCODE -ne 0 -or $gitBranch -ne $expectedBranch) {
     throw "Demo startup is allowed only on git branch '$expectedBranch'."
@@ -72,24 +136,55 @@ if (-not (Test-Path $pythonPath)) {
 if (-not (Test-Path $artisanPath)) {
     throw 'Laravel artisan was not found.'
 }
+if (-not (Test-Path $proxyScriptPath)) {
+    throw 'The demo proxy script was not found.'
+}
 
 $phpCommand = Get-Command php.exe -ErrorAction Stop
 
-function Get-DemoPortListeners([int]$port) {
-    return @(
-        Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-            Select-Object LocalAddress, LocalPort, OwningProcess
-    )
-}
-
-$existingAiListeners = Get-DemoPortListeners 8001
+$existingAiListeners = @(Get-DemoPortListeners 8001)
 if ($existingAiListeners.Count -gt 0 -and @($existingAiListeners | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -gt 0) {
     throw 'Port 8001 is occupied by a listener that is not bound only to 127.0.0.1.'
 }
 
-$existingWebListeners = Get-DemoPortListeners 8000
+$existingWebListeners = @(Get-DemoPortListeners 8000)
 if ($existingWebListeners.Count -gt 0 -and @($existingWebListeners | Where-Object { $_.LocalAddress -ne '0.0.0.0' }).Count -gt 0) {
     throw 'Port 8000 is occupied by a listener that is not bound to 0.0.0.0.'
+}
+
+$existingProxyProcesses = @()
+foreach ($listener in $existingWebListeners) {
+    $proxyProcess = Get-DemoProxyProcess $listener.OwningProcess $proxyScriptPath
+    if ($proxyProcess) {
+        $existingProxyProcesses += $proxyProcess
+    }
+}
+if ($existingWebListeners.Count -gt 0 -and $RestartProxy.IsPresent) {
+    if ($existingProxyProcesses.Count -eq 0) {
+        throw 'RestartProxy was requested, but port 8000 is not owned by a demo-proxy.py process.'
+    }
+
+    foreach ($proxyProcess in $existingProxyProcesses) {
+        Stop-Process -Id $proxyProcess.Pid -Force
+        if ($proxyProcess.ParentPid) {
+            Stop-Process -Id $proxyProcess.ParentPid -Force
+        }
+        Write-Host "Stopped demo proxy PID $($proxyProcess.Pid)."
+    }
+    $existingWebListeners = @(Get-DemoPortListeners 8000)
+}
+elseif ($existingWebListeners.Count -gt 0) {
+    $staleProxyProcesses = @($existingProxyProcesses | Where-Object { -not $_.IsCurrent })
+    foreach ($proxyProcess in $staleProxyProcesses) {
+        Stop-Process -Id $proxyProcess.Pid -Force
+        if ($proxyProcess.ParentPid) {
+            Stop-Process -Id $proxyProcess.ParentPid -Force
+        }
+        Write-Host "Stopped stale demo proxy PID $($proxyProcess.Pid)."
+    }
+    if ($staleProxyProcesses.Count -gt 0) {
+        $existingWebListeners = @(Get-DemoPortListeners 8000)
+    }
 }
 
 foreach ($command in @('view:clear', 'route:clear', 'config:clear')) {
@@ -109,12 +204,34 @@ if ($existingAiListeners.Count -eq 0) {
 }
 
 if ($existingWebListeners.Count -eq 0) {
+    foreach ($backendPort in $backendPorts) {
+        $backendListeners = Get-DemoPortListeners $backendPort
+        if ($backendListeners.Count -eq 0) {
+            Start-Process `
+                -FilePath $phpCommand.Source `
+                -ArgumentList ('"{0}" serve --host=127.0.0.1 --port={1}' -f $artisanPath, $backendPort) `
+                -WorkingDirectory $webAppPath
+        }
+    }
+
+    $proxyArguments = '"{0}" --listen 0.0.0.0 --port 8000 --backends 8010,8011,8012,8013' -f $proxyScriptPath
+    Start-Process `
+        -FilePath $pythonPath `
+        -ArgumentList $proxyArguments `
+        -WorkingDirectory $repoRoot
+} else {
+    Write-Host 'Laravel port 8000 already has a listener that is not a demo proxy; leaving it untouched.'
+}
+
+$queueWorkerRunning = Get-CimInstance Win32_Process |
+    Where-Object { $_.CommandLine -like '*artisan*queue:work*' }
+if ($queueWorkerRunning.Count -eq 0) {
     Start-Process `
         -FilePath $phpCommand.Source `
-        -ArgumentList ('"{0}" serve --host=0.0.0.0 --port=8000' -f $artisanPath) `
+        -ArgumentList ('"{0}" queue:work --queue=default --sleep=1 --tries=3 --timeout=10' -f $artisanPath) `
         -WorkingDirectory $webAppPath
 } else {
-    Write-Host 'Laravel port 8000 already has an all-interface listener; leaving it untouched.'
+    Write-Host 'Laravel queue worker already running; leaving it untouched.'
 }
 
 $deadline = (Get-Date).AddSeconds(20)
@@ -126,7 +243,7 @@ do {
 
 Write-Host ''
 Write-Host 'Listener status (no secrets or database connection details are displayed):'
-foreach ($port in @(8000, 8001)) {
+foreach ($port in (@(8000, 8001) + $backendPorts)) {
     $listeners = Get-DemoPortListeners $port
     if ($listeners.Count -eq 0) {
         Write-Warning "TCP $port has no listener."
@@ -136,4 +253,5 @@ foreach ($port in @(8000, 8001)) {
 }
 
 Write-Host 'Demo URL: http://26.237.45.72:8000'
+Write-Host 'Laravel demo server: threaded Python proxy -> four PHP backend workers.'
 Write-Host 'No migration or seeder was run.'

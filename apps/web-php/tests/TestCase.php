@@ -10,6 +10,6 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
 
-        config()->set('services.moderation.async', false);
+        config(['services.moderation.async' => false]);
     }
 }
