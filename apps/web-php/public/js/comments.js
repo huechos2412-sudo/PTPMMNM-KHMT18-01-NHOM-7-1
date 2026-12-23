@@ -49,7 +49,15 @@ import {
     };
 
     function findComment(id, container = list) {
-        return [...container.querySelectorAll('[data-comment-id]')]
+        const targetContainer = container instanceof Element
+            || container instanceof DocumentFragment
+            ? container
+            : list;
+        if (!targetContainer || typeof targetContainer.querySelectorAll !== 'function') {
+            return null;
+        }
+
+        return [...targetContainer.querySelectorAll('[data-comment-id]')]
             .find((element) => Number(element.dataset.commentId) === Number(id));
     }
 
@@ -350,6 +358,10 @@ import {
     }
 
     function renderComment(comment, targetList = list) {
+        targetList = targetList instanceof Element
+            || targetList instanceof DocumentFragment
+            ? targetList
+            : list;
         const isOwnPendingComment = comment.status === 'pending_review'
             && Number(comment.author_id) === currentUserId;
         if (comment.status !== 'published' && !canInspect && !isOwnPendingComment) {
@@ -631,8 +643,8 @@ import {
                 error.code = 'invalid_response';
                 throw error;
             }
-            data.comments.forEach(renderComment);
-            data.comment_updates.forEach(renderComment);
+            data.comments.forEach((comment) => renderComment(comment, list));
+            data.comment_updates.forEach((comment) => renderComment(comment, list));
             data.moderation_comments.forEach((comment) => {
                 if (moderationList) renderComment(comment, moderationList);
             });
