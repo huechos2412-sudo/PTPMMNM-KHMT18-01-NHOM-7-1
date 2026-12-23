@@ -53,15 +53,7 @@ import {
 
     function findComment(id, container = list) {
         return [...container.querySelectorAll('[data-comment-id]')]
-            .find((element) => (
-                element.dataset.commentId === String(id)
-                || element.dataset.clientTempId === String(id)
-            ));
-    }
-
-    function findCommentByTempId(tempId, container = list) {
-        return [...container.querySelectorAll('[data-client-temp-id]')]
-            .find((element) => element.dataset.clientTempId === String(tempId));
+            .find((element) => Number(element.dataset.commentId) === Number(id));
     }
 
     function updateModerationQueueState() {
@@ -363,6 +355,10 @@ import {
     }
 
     function renderComment(comment, targetList = list) {
+        targetList = targetList instanceof Element
+            || targetList instanceof DocumentFragment
+            ? targetList
+            : list;
         const isOwnPendingComment = comment.status === 'pending_review'
             && Number(comment.author_id) === currentUserId;
         if (comment.status !== 'published' && !canInspect && !isOwnPendingComment) {
@@ -619,6 +615,17 @@ import {
             if (!response.ok) throw new Error('Không thể tải bình luận mới.');
 
             const data = await response.json();
+            if (
+                !data
+                || !Array.isArray(data.comments)
+                || !Array.isArray(data.comment_updates)
+                || !Array.isArray(data.moderation_comments)
+                || !Array.isArray(data.removed_ids)
+            ) {
+                const error = new Error('Comment polling response is invalid.');
+                error.code = 'invalid_response';
+                throw error;
+            }
             data.comments.forEach(renderComment);
             data.comment_updates.forEach(renderComment);
             data.moderation_comments.forEach((comment) => {
