@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Contracts\ModerationClientInterface;
 use App\DTO\ModerationDecision;
+use App\Jobs\ModerateComment;
 use App\Models\ApiClient;
 use App\Models\Comment;
 use App\Models\ModerationLog;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class CorePlatformTest extends TestCase
@@ -341,9 +343,13 @@ class CorePlatformTest extends TestCase
 
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'retry-key-1')
-            ->postJson(route('streams.comments.store', $stream), ['body' => 'Hello livestream'])
+            ->postJson(route('streams.comments.store', $stream), [
+                'body' => 'Hello livestream',
+                'client_temp_id' => 'temp-retry-key-1',
+            ])
             ->assertCreated()
             ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('client_temp_id', 'temp-retry-key-1')
             ->assertJsonPath('duplicate', false);
 
         $this->withHeader('Idempotency-Key', 'retry-key-1')
@@ -364,6 +370,38 @@ class CorePlatformTest extends TestCase
             'old_status' => 'pending_review',
             'new_status' => 'published',
             'actor_id' => null,
+        ]);
+    }
+
+    public function test_comment_moderation_is_dispatched_without_blocking_the_post(): void
+    {
+        Queue::fake();
+        config()->set('services.moderation.async', true);
+
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($viewer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'queued-moderation')
+            ->postJson(route('streams.comments.store', $stream), [
+                'body' => 'Queued comment',
+                'client_temp_id' => 'temp-queued-moderation',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('moderation_fallback', false)
+            ->assertJsonPath('client_temp_id', 'temp-queued-moderation');
+
+        Queue::assertPushed(ModerateComment::class, function (ModerateComment $job) use ($stream): bool {
+            return $job->streamId === $stream->id
+                && $job->authorId !== null
+                && $job->commentId > 0;
+        });
+        $this->assertDatabaseHas('comments', [
+            'stream_id' => $stream->id,
+            'body' => 'Queued comment',
+            'status' => 'pending_review',
+            'moderation_source' => 'fallback_pending',
         ]);
     }
 
@@ -1286,6 +1324,10 @@ class CorePlatformTest extends TestCase
         $this->assertNotFalse($queueStart);
         $this->assertStringNotContainsString(
             'This message belongs only in review',
+            substr($page, $chatStart, $chatEnd - $chatStart),
+        );
+        $this->assertStringNotContainsString(
+            '<time',
             substr($page, $chatStart, $chatEnd - $chatStart),
         );
         $this->assertGreaterThan($queueStart, strpos($page, 'This message belongs only in review'));

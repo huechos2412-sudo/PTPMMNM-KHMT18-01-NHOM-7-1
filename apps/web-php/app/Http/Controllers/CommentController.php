@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Contracts\ModerationClientInterface;
+use App\Jobs\ModerateComment;
 use App\Models\Comment;
 use App\Models\ModerationLog;
 use App\Models\Stream;
@@ -26,6 +27,7 @@ class CommentController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000', 'regex:/\S/u'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
+            'client_temp_id' => ['nullable', 'string', 'max:255'],
         ]);
 
         $key = $request->header('Idempotency-Key')
@@ -61,12 +63,20 @@ class CommentController extends Controller
 
         $moderationOutcome = null;
         if ($comment->wasRecentlyCreated) {
-            $moderationOutcome = $commentModeration->moderate(
-                $comment,
-                $stream,
-                $request->user()->id,
-                $moderationClient,
-            );
+            if (config('services.moderation.async', true)) {
+                ModerateComment::dispatch(
+                    $comment->id,
+                    $stream->id,
+                    $request->user()->id,
+                );
+            } else {
+                $moderationOutcome = $commentModeration->moderate(
+                    $comment,
+                    $stream,
+                    $request->user()->id,
+                    $moderationClient,
+                );
+            }
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
@@ -76,6 +86,9 @@ class CommentController extends Controller
         $autoBlocked = $moderationOutcome?->autoBlocked ?? false;
         $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
         $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
+        $moderationFallback = $moderationOutcome !== null
+            && $commentIsVisible
+            && $comment->moderation_source === 'fallback_pending';
 
         return response()->json([
             'comment' => $commentIsVisible
@@ -92,7 +105,8 @@ class CommentController extends Controller
             'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
-            'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
+            'moderation_fallback' => $moderationFallback,
+            'client_temp_id' => $validated['client_temp_id'] ?? null,
         ], $wasRecentlyCreated ? 201 : 200);
     }
 

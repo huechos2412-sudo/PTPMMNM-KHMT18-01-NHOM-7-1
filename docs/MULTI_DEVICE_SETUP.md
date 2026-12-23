@@ -70,6 +70,17 @@ php artisan config:clear
 php artisan serve --host 0.0.0.0 --port 8000
 ```
 
+Terminal queue moderation (không chặn request POST bằng FastAPI):
+
+```powershell
+Set-Location apps/web-php
+php artisan queue:work --queue=default --sleep=1 --tries=1
+```
+
+`MODERATION_ASYNC=true` trong `.env` để POST trả bình luận pending ngay và worker xử lý
+AI ở nền. Nếu worker gián đoạn, `CommentModerationService` vẫn giữ bình luận ở
+`pending_review` theo fallback contract hiện có.
+
 Nếu vừa cài dependency hoặc sửa giao diện, build asset trước:
 
 ```powershell

@@ -27,6 +27,7 @@
         data-block-users-url="{{ auth()->user()?->hasRole('streamer') && auth()->id() === $stream->owner_id ? route('channels.blocks.index', $stream->owner) : '' }}"
         data-streamer-id="{{ $stream->owner_id }}"
         data-stream-id="{{ $stream->id }}"
+        data-current-user-name="{{ auth()->user()->name }}"
         data-moderation-base="{{ url('/moderation/comments') }}">
         <div class="watch-column">
             <section class="watch-player" aria-label="Trình phát livestream">
@@ -312,7 +313,6 @@
                             ])
                         </div>
                         <p>{{ $comment->body }}</p>
-                        <time datetime="{{ $comment->created_at->toIso8601String() }}">{{ $comment->created_at->format('H:i') }}</time>
                     </article>
                 @empty
                     <p class="empty-chat" id="empty-chat">Chưa có bình luận. Hãy bắt đầu cuộc trò chuyện.</p>
