@@ -438,9 +438,6 @@ import {
         const content = document.createElement('p');
         content.className = targetList === list ? 'comment-body' : '';
         content.textContent = comment.body || '';
-<<<<<<< HEAD
-        contentParent.append(content);
-=======
         if (targetList === list) {
             head.append(content);
             if (actionMenu) head.append(actionMenu);
@@ -461,7 +458,6 @@ import {
                 contentParent.append(time);
             }
         }
->>>>>>> dev-test-e2e
 
         if (targetList === list) {
             applyFilters();
@@ -587,54 +583,12 @@ import {
         updateVisibleComments();
     }
 
-<<<<<<< HEAD
-    function resetPollBackoff() {
-        pollFailureCount = 0;
-        pollDelay = 1000;
-    }
-
-    function retryDelay(response) {
-        const retryAfter = response?.headers?.get('Retry-After');
-        if (retryAfter) {
-            const seconds = Number(retryAfter);
-            if (Number.isFinite(seconds) && seconds >= 0) {
-                return Math.min(10000, Math.max(1500, seconds * 1000));
-            }
-            const retryAt = Date.parse(retryAfter);
-            if (Number.isFinite(retryAt)) {
-                return Math.min(10000, Math.max(1500, retryAt - Date.now()));
-            }
-        }
-        return Math.min(10000, 1500 * (2 ** Math.max(0, pollFailureCount - 1)));
-=======
-    function retryAfterMilliseconds(value) {
-        if (!value) return 0;
-        const seconds = Number(value);
-        if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-        const timestamp = Date.parse(value);
-        return Number.isNaN(timestamp) ? 0 : Math.max(0, timestamp - Date.now());
->>>>>>> dev-test-e2e
-    }
-
     async function poll() {
         if (polling) {
             pollRequested = true;
             return;
         }
         polling = true;
-<<<<<<< HEAD
-        pollRequested = false;
-        const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), 5000);
-=======
-        let retryDelayMs = 0;
-        let pollTimedOut = false;
-        const controller = new AbortController();
-        const timeoutId = window.setTimeout(() => {
-            pollTimedOut = true;
-            controller.abort();
-        }, 10000);
->>>>>>> dev-test-e2e
         try {
             const url = new URL(app.dataset.pollUrl, window.location.origin);
             url.searchParams.set('after_id', String(afterId));
@@ -645,39 +599,9 @@ import {
                 cache: 'no-store',
                 signal: controller.signal,
             });
-            if (!response.ok) {
-<<<<<<< HEAD
-                const error = new Error('Không thể tải bình luận mới.');
-                error.status = response.status;
-                error.retryAfter = response.headers.get('Retry-After');
-=======
-                const error = new Error('Comment polling request failed.');
-                error.httpStatus = response.status;
-                error.retryAfterMs = retryAfterMilliseconds(response.headers.get('Retry-After'));
->>>>>>> dev-test-e2e
-                throw error;
-            }
+            if (!response.ok) throw new Error('Không thể tải bình luận mới.');
 
             const data = await response.json();
-            if (
-<<<<<<< HEAD
-                !Array.isArray(data.comments)
-=======
-                !data
-                || !Array.isArray(data.comments)
->>>>>>> dev-test-e2e
-                || !Array.isArray(data.comment_updates)
-                || !Array.isArray(data.moderation_comments)
-                || !Array.isArray(data.removed_ids)
-            ) {
-<<<<<<< HEAD
-                throw new Error('Phản hồi đồng bộ không hợp lệ.');
-=======
-                const error = new Error('Comment polling response is invalid.');
-                error.code = 'invalid_response';
-                throw error;
->>>>>>> dev-test-e2e
-            }
             data.comments.forEach(renderComment);
             data.comment_updates.forEach(renderComment);
             data.moderation_comments.forEach((comment) => {
@@ -692,253 +616,22 @@ import {
             );
             app.dataset.afterId = String(afterId);
             app.dataset.moderationCursor = String(moderationCursor);
-<<<<<<< HEAD
-            resetPollBackoff();
             setConnection('connected', 'Kết nối ổn định');
             updateVisibleComments();
             updateModerationQueueState();
-        } catch (error) {
-            pollFailureCount += 1;
-            pollDelay = error.status === 429
-                ? retryDelay({ headers: { get: () => error.retryAfter } })
-                : retryDelay();
-            setConnection('disconnected', 'Đang đồng bộ lại');
+        } catch {
+            setConnection('disconnected', 'Mất kết nối');
             const feedback = document.getElementById('comment-feedback');
             if (feedback) feedback.textContent = 'Mất kết nối tạm thời. Đang thử lại...';
         } finally {
-            window.clearTimeout(timeout);
             polling = false;
-            const delay = pollRequested ? 0 : Math.max(document.hidden ? 4000 : 1000, pollDelay);
-=======
-            pollFailureCount = 0;
-            const pollFeedback = document.getElementById('chat-poll-feedback');
-            if (pollFeedback) {
-                pollFeedback.hidden = true;
-                pollFeedback.textContent = '';
-                pollFeedback.removeAttribute('title');
-            }
-            setConnection('connected', pushConnected ? 'Chat realtime' : 'Kết nối ổn định');
-            updateVisibleComments();
-            updateModerationQueueState();
-        } catch (error) {
-            const transientFailure = isTransientPollingError(error);
-            pollFailureCount = transientFailure
-                ? Math.min(5, pollFailureCount + 1)
-                : 0;
-            const backoffDelay = transientFailure
-                ? Math.max(
-                    getExponentialBackoffDelay(pollFailureCount),
-                    getPollingDelay(pushConnected, document.hidden),
-                )
-                : Math.max(5000, getPollingDelay(false, document.hidden));
-            retryDelayMs = error.httpStatus === 429 && Number(error.retryAfterMs) > 0
-                ? Math.max(backoffDelay, Number(error.retryAfterMs))
-                : Math.min(30000, Math.max(backoffDelay, Number(error.retryAfterMs) || 0));
-            const errorCode = Number.isInteger(error.httpStatus)
-                ? String(error.httpStatus)
-                : (pollTimedOut || error.name === 'AbortError'
-                    ? 'timeout'
-                    : (error.code === 'invalid_response'
-                        ? 'data'
-                        : (error instanceof TypeError ? 'offline' : 'error')));
-            const retrySeconds = Math.max(1, Math.ceil(retryDelayMs / 1000));
-            const pollFeedback = document.getElementById('chat-poll-feedback');
-            if (pollFeedback) {
-                pollFeedback.textContent = `${errorCode} · ${retrySeconds}s`;
-                pollFeedback.title = `Không đồng bộ được bình luận (${errorCode}); thử lại sau ${retrySeconds} giây.`;
-                pollFeedback.hidden = false;
-            }
-            setConnection('disconnected', 'Đang đồng bộ lại');
-        } finally {
-            window.clearTimeout(timeoutId);
-            polling = false;
-            const delay = retryDelayMs > 0
-                ? retryDelayMs
-                : (pushPollRequested ? 0 : getPollingDelay(pushConnected, document.hidden));
-            pushPollRequested = false;
->>>>>>> dev-test-e2e
-            pollTimer = window.setTimeout(poll, delay);
-        }
-    }
-
-<<<<<<< HEAD
-    function requestDeltaFetch() {
-        pollRequested = true;
-        if (!polling) {
-            window.clearTimeout(pollTimer);
-            poll();
-=======
-    function requestPoll() {
-        if (polling) {
-            pushPollRequested = true;
-            return;
-        }
-        window.clearTimeout(pollTimer);
-        pollTimer = window.setTimeout(poll, 0);
-    }
-
-    function handlePushEvent(eventName, data) {
-        if (Number(data.stream_id) !== Number(app.dataset.streamId)) return;
-        if (eventName === 'resync_required') {
-            requestPoll();
-            return;
-        }
-
-        queuedPushEvents.push({ eventName, data });
-        if (pushFlushTimer !== null) return;
-        pushFlushTimer = window.setTimeout(() => {
-            pushFlushTimer = null;
-            queuedPushEvents.splice(0).forEach(({ eventName: queuedName, data: queuedData }) => {
-                if (queuedData.comment_id && queuedData.client_temp_id) {
-                    clientTempIdsByCommentId.set(String(queuedData.comment_id), queuedData.client_temp_id);
-                }
-                if (
-                    queuedData.client_temp_id
-                    && queuedData.status === 'pending_review'
-                    && !canInspect
-                ) {
-                    removeOptimisticComment(queuedData.client_temp_id);
-                    clientTempIdsByCommentId.delete(String(queuedData.comment_id));
-                    const feedback = document.getElementById('comment-feedback');
-                    if (feedback) feedback.textContent = 'Bình luận đã được tiếp nhận và đang chờ kiểm duyệt.';
-                }
-                if (queuedName === 'stream.status_changed') {
-                    const livePill = document.querySelector('.live-pill');
-                    if (livePill && queuedData.stream_status) {
-                        livePill.textContent = queuedData.stream_status === 'live' ? 'TRỰC TIẾP' : 'ĐÃ KẾT THÚC';
-                        livePill.classList.toggle('is-live', queuedData.stream_status === 'live');
-                    }
-                }
-            });
-            requestPoll();
-        }, 80);
-    }
-
-    function parseSseFrame(frame) {
-        let eventName = 'message';
-        const dataLines = [];
-        frame.split('\n').forEach((line) => {
-            if (line.startsWith('event:')) eventName = line.slice(6).trim();
-            if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-        });
-        if (!dataLines.length) return;
-        try {
-            handlePushEvent(eventName, JSON.parse(dataLines.join('\n')));
-        } catch {
-            requestPoll();
-        }
-    }
-
-    async function refreshPushToken() {
-        const response = await fetch(app.dataset.pushTokenUrl, {
-            headers: { Accept: 'application/json' },
-            credentials: 'same-origin',
-            cache: 'no-store',
-        });
-        if (!response.ok) {
-            const error = new Error('Push token refresh failed.');
-            error.httpStatus = response.status;
-            throw error;
-        }
-        const settings = await response.json();
-        if (!settings.url || !settings.token) throw new Error('Kênh realtime chưa được cấu hình.');
-        app.dataset.pushUrl = settings.url;
-        app.dataset.pushToken = settings.token;
-    }
-
-    async function connectPush() {
-        if (!app.dataset.pushUrl || !app.dataset.pushToken || pushConnecting) return;
-        pushConnecting = true;
-        try {
-            while (true) {
-                const controller = new AbortController();
-                let pushFailureCode = 'offline';
-                pushAbortController = controller;
-                try {
-                    const response = await fetch(app.dataset.pushUrl, {
-                        headers: {
-                            Accept: 'text/event-stream',
-                            Authorization: `Bearer ${app.dataset.pushToken}`,
-                        },
-                        cache: 'no-store',
-                        signal: controller.signal,
-                    });
-                    if (response.status === 401) {
-                        await refreshPushToken();
-                        const error = new Error('Push token refreshed.');
-                        error.httpStatus = 401;
-                        throw error;
-                    }
-                    if (response.status === 403) {
-                        pushFailureCode = '403';
-                        return;
-                    }
-                    if (!response.ok || !response.body) {
-                        const error = new Error('Push stream unavailable.');
-                        error.httpStatus = response.status;
-                        throw error;
-                    }
-
-                    pushConnected = true;
-                    pushRetryCount = 0;
-                    setConnection('connected', 'Chat realtime');
-                    requestPoll();
-                    const reader = response.body.getReader();
-                    const decoder = new TextDecoder();
-                    let buffer = '';
-                    while (true) {
-                        const { value, done } = await reader.read();
-                        if (done) break;
-                        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-                        let frameEnd = buffer.indexOf('\n\n');
-                        while (frameEnd !== -1) {
-                            parseSseFrame(buffer.slice(0, frameEnd));
-                            buffer = buffer.slice(frameEnd + 2);
-                            frameEnd = buffer.indexOf('\n\n');
-                        }
-                    }
-                } catch (error) {
-                    if (controller.signal.aborted) return;
-                    if (error.name === 'AbortError') return;
-                    pushFailureCode = Number.isInteger(error.httpStatus)
-                        ? String(error.httpStatus)
-                        : 'offline';
-                } finally {
-                    if (pushAbortController === controller) pushAbortController = null;
-                    pushConnected = false;
-                    if (!controller.signal.aborted) {
-                        setConnection('disconnected', `Push ${pushFailureCode} · polling`);
-                        requestPoll();
-                    }
-                }
-
-                pushRetryCount = Math.min(5, pushRetryCount + 1);
-                await new Promise((resolve) => window.setTimeout(
-                    resolve,
-                    getExponentialBackoffDelay(pushRetryCount),
-                ));
-            }
-        } finally {
-            pushConnecting = false;
->>>>>>> dev-test-e2e
+            pollTimer = window.setTimeout(poll, document.hidden ? 4000 : 1000);
         }
     }
 
     function createIdempotencyKey() {
         if (window.crypto?.randomUUID) return window.crypto.randomUUID();
         return `lg-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    }
-
-    function createClientTempId() {
-<<<<<<< HEAD
-        return `temp-${createIdempotencyKey()}`;
-=======
-        if (window.crypto?.randomUUID) return window.crypto.randomUUID();
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (character) => {
-            const random = Math.random() * 16 | 0;
-            return (character === 'x' ? random : (random & 0x3 | 0x8)).toString(16);
-        });
->>>>>>> dev-test-e2e
     }
 
     function showToast(message, type = 'success') {
@@ -994,19 +687,6 @@ import {
             pendingKey = customKey || createIdempotencyKey();
             pendingTempId = createClientTempId();
         }
-        const clientTempId = pendingTempId;
-        renderOptimisticComment(clientTempId, body);
-
-        const optimisticComment = {
-            id: clientTempId,
-            client_temp_id: clientTempId,
-            author: app.dataset.currentUserName || 'Bạn',
-            author_badge: null,
-            body,
-            status: 'published',
-            created_at: null,
-        };
-        renderComment(optimisticComment);
 
         try {
             const response = await fetch(app.dataset.storeUrl, {
@@ -1054,14 +734,7 @@ import {
             }
             requestDeltaFetch();
         } catch (error) {
-<<<<<<< HEAD
-            findCommentByTempId(clientTempId)?.remove();
             feedback.textContent = error.message || 'Không thể gửi bình luận. Hãy thử lại.';
-=======
-            removeOptimisticComment(clientTempId);
-            feedback.textContent = commentRequestErrorMessage(error);
-            showToast(feedback.textContent, 'error');
->>>>>>> dev-test-e2e
         } finally {
             button.disabled = false;
         }

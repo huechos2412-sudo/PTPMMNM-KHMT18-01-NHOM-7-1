@@ -439,38 +439,6 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
-<<<<<<< HEAD
-    public function test_comment_moderation_is_dispatched_without_blocking_the_post(): void
-    {
-        Queue::fake();
-        config()->set('services.moderation.async', true);
-
-        $viewer = User::factory()->create(['role' => 'viewer']);
-        $stream = $this->stream($viewer);
-
-        $this->actingAs($viewer)
-            ->withHeader('Idempotency-Key', 'queued-moderation')
-            ->postJson(route('streams.comments.store', $stream), [
-                'body' => 'Queued comment',
-                'client_temp_id' => 'temp-queued-moderation',
-            ])
-            ->assertCreated()
-            ->assertJsonPath('comment', null)
-            ->assertJsonPath('moderation_fallback', false)
-            ->assertJsonPath('client_temp_id', 'temp-queued-moderation');
-
-        Queue::assertPushed(ModerateComment::class, function (ModerateComment $job) use ($stream): bool {
-            return $job->streamId === $stream->id
-                && $job->authorId !== null
-                && $job->commentId > 0;
-        });
-        $this->assertDatabaseHas('comments', [
-            'stream_id' => $stream->id,
-            'body' => 'Queued comment',
-            'status' => 'pending_review',
-            'moderation_source' => 'fallback_pending',
-        ]);
-=======
     public function test_comment_push_publishes_metadata_and_echoes_optimistic_correlation_id(): void
     {
         config([
@@ -639,7 +607,6 @@ class CorePlatformTest extends TestCase
             ->withHeader('Idempotency-Key', 'viewer-b-1')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'Another viewer'])
             ->assertCreated();
->>>>>>> dev-test-e2e
     }
 
     public function test_spam_pattern_is_held_for_moderation(): void

@@ -265,13 +265,8 @@ body[data-theme="light"] .sun-icon { display: block; }
 .chat-panel .filter-chip[aria-pressed="true"] { background: var(--text) !important; color: var(--bg) !important; }
 .chat-search { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 11px; min-height: 32px; padding: 6px 9px; width: 100%; }
 .comment-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 13px; scroll-behavior: auto; }
-<<<<<<< HEAD
-.comment { border: none; border-radius: 0; padding: 6px 7px; position: relative; transition: background .14s ease, opacity .15s ease, transform .15s ease; }
-.comment:hover { background: var(--surface-raised); }
-=======
 .comment { border: 0; border-radius: 0; padding: 2px 0; position: relative; transition: opacity .15s ease, transform .15s ease; }
 .comment:hover { background: transparent; }
->>>>>>> dev-test-e2e
 .comment-removing { opacity: 0; transform: translateX(5px); }
 .comment[data-status="hidden"] { opacity: .62; }
 .comment-head { align-items: center; display: flex; gap: 7px; min-width: 0; }
@@ -285,11 +280,7 @@ body[data-theme="light"] .sun-icon { display: block; }
 .comment strong, .moderation-item strong { font-size: 11px; font-weight: 700; }
 .comment-author { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comment p, .moderation-item p { color: var(--text); font-size: 12px; line-height: 1.5; margin: 5px 0 3px; overflow-wrap: anywhere; white-space: pre-wrap; }
-<<<<<<< HEAD
-=======
-.comment-head > .comment-body { flex: 1 1 150px; line-height: 1.35; margin: 0; min-width: 8ch; }
-.comment time { display: none; }
->>>>>>> dev-test-e2e
+.comment time { color: var(--text-faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .status-chip { flex: 0 0 auto; font-size: 8px; letter-spacing: .02em; padding: 4px 6px; text-transform: none; }
 .status-chip[data-status="published"] { background: var(--success-soft); color: var(--success); }
 .status-chip[data-status="pending_review"] { background: var(--warning-soft); color: var(--warning); }

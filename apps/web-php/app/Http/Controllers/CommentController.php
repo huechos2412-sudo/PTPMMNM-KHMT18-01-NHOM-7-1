@@ -29,11 +29,7 @@ class CommentController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000', 'regex:/\S/u'],
             'idempotency_key' => ['nullable', 'string', 'max:255'],
-<<<<<<< HEAD
-            'client_temp_id' => ['nullable', 'string', 'max:255'],
-=======
             'client_temp_id' => ['nullable', 'uuid'],
->>>>>>> dev-test-e2e
         ]);
 
         $key = $request->header('Idempotency-Key')
@@ -98,13 +94,6 @@ class CommentController extends Controller
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
         $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
         $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
-<<<<<<< HEAD
-        $moderationFallback = $moderationOutcome !== null
-            && $commentIsVisible
-            && $comment->moderation_source === 'fallback_pending';
-=======
-        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked;
->>>>>>> dev-test-e2e
 
         return response()->json([
             'comment' => $commentIsVisible
@@ -121,13 +110,7 @@ class CommentController extends Controller
             'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
-<<<<<<< HEAD
-            'moderation_fallback' => $moderationFallback,
-            'client_temp_id' => $validated['client_temp_id'] ?? null,
-=======
-            'client_temp_id' => $validated['client_temp_id'] ?? null,
             'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
->>>>>>> dev-test-e2e
         ], $wasRecentlyCreated ? 201 : 200);
     }
 
