@@ -62,27 +62,25 @@ class CommentController extends Controller
             ], 409);
         }
 
+        $moderationOutcome = null;
         if ($comment->wasRecentlyCreated) {
             $commentModeration->moderate($comment, $stream, $request->user()->id, $moderationClient);
-            $chatPush->publishCommentCreated(
-                $stream,
-                $comment->fresh(),
-                $validated['client_temp_id'] ?? null,
-            );
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
         $comment = $comment->fresh('user:id,name,role');
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
-        $autoBlocked = $wasRecentlyCreated && $stream->isBlockedFor($request->user());
+        $autoBlocked = $moderationOutcome?->autoBlocked ?? false;
+        $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
+        $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
             'message' => $autoBlocked
-                ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.'
+                ? 'AI xác định bình luận công kích người livestream. Bạn đã bị chặn khỏi kênh này.'
                 : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'),
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Contracts\ModerationClientInterface;
+use App\DTO\CommentModerationOutcome;
 use App\DTO\ModerationDecision;
 use App\Models\Comment;
 use App\Models\ModerationLog;
@@ -22,10 +23,6 @@ class CommentModerationService
         ?int $authorId,
         ModerationClientInterface $moderationClient,
     ): void {
-        $stream->refresh();
-        $appliedThreshold = (float) $stream->spam_threshold;
-        $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
-
         try {
             $recentHashes = $stream->comments()
                 ->where('id', '<', $comment->id)
@@ -48,6 +45,7 @@ class CommentModerationService
                 'audience_rating' => $stream->audience_rating,
                 'link_policy' => $stream->link_policy,
                 'recent_hashes' => $recentHashes,
+                'repeat_count' => $repeatCount,
             ]);
         } catch (Throwable $exception) {
             $stream->refresh();
@@ -76,31 +74,16 @@ class CommentModerationService
                 ],
             );
 
-            return;
+            return new CommentModerationOutcome(
+                repeatSpamWarning: false,
+                autoBlocked: false,
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
         }
 
-        $stream->refresh();
-        $appliedThreshold = (float) $stream->spam_threshold;
-        $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
-        $autoBanThreshold = $this->autoBanThreshold();
-
-        if (
-            $authorId !== null
-            && $decision->spamScore >= $autoBanThreshold
-            && $this->persistAutomaticChannelBlock(
-                $comment,
-                $stream,
-                $authorId,
-                $decision,
-                $appliedThreshold,
-                $thresholdLevel,
-                $autoBanThreshold,
-            )
-        ) {
-            return;
-        }
-
-        $requiresReview = $decision->spamScore >= $appliedThreshold;
+        $requiresReview = $decision->spamScore >= (float) $stream->spam_threshold
+            || $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD;
         $this->persistDecision(
             $comment,
             status: $requiresReview ? 'pending_review' : 'published',
@@ -108,13 +91,69 @@ class CommentModerationService
             source: 'ai',
             action: 'ai_moderate',
             reason: $this->decisionReason($decision),
-            metadata: [
-                'spam_score' => $decision->spamScore,
-                'applied_threshold' => $appliedThreshold,
-                'threshold_level' => $thresholdLevel,
-                'source' => 'ai',
-            ],
         );
+
+        if (
+            $authorId !== null
+            && $decision->targetedAbuseScore >= self::AUTO_BLOCK_TARGETED_ABUSE_THRESHOLD
+        ) {
+            $this->applyAutomaticChannelBlock(
+                $comment,
+                $stream,
+                $authorId,
+                $decision->targetedAbuseScore,
+            );
+        }
+    }
+
+    private function applyAutomaticChannelBlock(
+        Comment $comment,
+        Stream $stream,
+        int $authorId,
+        float $targetedAbuseScore,
+    ): void {
+        $owner = $stream->owner()->first();
+        $author = User::query()->find($authorId);
+        if (
+            ! $owner
+            || ! $author
+            || ! $author->hasRole('viewer')
+            || $owner->id === $authorId
+            || $owner->hasRole('admin')
+        ) {
+            return;
+        }
+
+        DB::transaction(function () use ($owner, $authorId, $comment, $targetedAbuseScore): void {
+            $inserted = DB::table('channel_blocks')->insertOrIgnore([
+                'streamer_id' => $owner->id,
+                'blocked_user_id' => $authorId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            if ($inserted === 0) {
+                return;
+            }
+
+            DB::table('channel_subscriptions')
+                ->where('streamer_id', $owner->id)
+                ->where('subscriber_id', $authorId)
+                ->delete();
+
+            ModerationLog::create([
+                'comment_id' => $comment->id,
+                'actor_id' => null,
+                'actor_role' => 'system',
+                'action' => 'auto_block',
+                'old_status' => $comment->status,
+                'new_status' => $comment->status,
+                'old_reason' => null,
+                'new_reason' => sprintf(
+                    'AI phát hiện công kích cá nhân nhắm vào streamer (độ tin cậy %.2f); tự động chặn khỏi kênh.',
+                    $targetedAbuseScore,
+                ),
+            ]);
+        });
     }
 
     private function fallbackReason(Throwable $exception): string

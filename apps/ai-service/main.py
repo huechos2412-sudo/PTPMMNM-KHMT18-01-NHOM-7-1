@@ -129,6 +129,7 @@ class ModerateRequest(BaseModel):
     audience_rating: Literal["all", "teen", "18+"] = Field(default="all")
     link_policy: Literal["allow", "review", "block"] = Field(default="allow")
     recent_hashes: List[str] = Field(default_factory=list)
+    repeat_count: int = Field(default=0, ge=0)
 
     @field_validator("text")
     @classmethod
@@ -387,6 +388,10 @@ def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
         score = abuse_score
         reasons.append(abuse_reason or "")
 
+    if payload.repeat_count >= 1:
+        score = max(score, 0.90)
+        reasons.append("Repeated identical comment detected.")
+
     for phrase, weight in SPAM_WEIGHTS.items():
         if phrase in normalized:
             score = max(score, weight)
@@ -409,7 +414,12 @@ def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
 
     normalized_hash = text_hash(normalized)
     raw_hash = text_hash(text)
-    if normalized_hash in payload.recent_hashes or raw_hash in payload.recent_hashes:
+    words = WORD_PATTERN.findall(normalized)
+    is_substantial_duplicate = len(words) >= 4 or len(normalized) >= 24
+    if (
+        is_substantial_duplicate
+        and (normalized_hash in payload.recent_hashes or raw_hash in payload.recent_hashes)
+    ):
         score = max(score, 0.90)
         reasons.append("Duplicate of a recent comment.")
 
