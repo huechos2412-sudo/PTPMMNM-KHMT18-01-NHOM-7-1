@@ -2470,6 +2470,40 @@ class CorePlatformTest extends TestCase
             ->assertSee('0 người đăng ký');
     }
 
+    public function test_subscriber_mode_notice_is_hidden_from_subscribers_stream_owner_and_admin(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Chế độ chỉ dành cho người đăng ký kênh')
+            ->assertDontSee('Chỉ quản trị viên mới có thể thay đổi chế độ này.');
+
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Chế độ chỉ dành cho người đăng ký kênh');
+
+        $viewer->subscriptions()->attach($streamer->id);
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chế độ chỉ dành cho người đăng ký kênh');
+
+        $this->actingAs($streamer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chế độ chỉ dành cho người đăng ký kênh');
+
+        $this->actingAs($admin)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chế độ chỉ dành cho người đăng ký kênh');
+    }
+
     public function test_streamer_can_hide_and_soft_delete_owned_content_but_not_another_channels(): void
     {
         $owner = User::factory()->create(['role' => 'streamer']);

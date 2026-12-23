@@ -1,5 +1,6 @@
 (() => {
     const body = document.body;
+    const root = document.documentElement;
     const themeButton = document.querySelector('.theme-toggle');
     const mobileMenuButton = document.querySelector('.mobile-menu-toggle');
     const mobileNav = document.querySelector('.mobile-nav');
@@ -10,6 +11,10 @@
     document.querySelector('.sidebar-toggle')?.addEventListener('click', () => {
         if (window.innerWidth <= 760) {
             document.querySelector('.yt-sidebar')?.classList.toggle('mobile-open');
+            return;
+        }
+        if (window.innerWidth <= 1366) {
+            document.body.classList.toggle('sidebar-expanded');
             return;
         }
         document.body.classList.toggle('sidebar-mini');
@@ -85,13 +90,17 @@
 
     try {
         const savedTheme = localStorage.getItem('liveguard-theme');
-        if (savedTheme === 'light' || savedTheme === 'dark') body.dataset.theme = savedTheme;
+        if (savedTheme === 'light' || savedTheme === 'dark') {
+            root.dataset.theme = savedTheme;
+            body.dataset.theme = savedTheme;
+        }
     } catch (error) {
         console.warn('Không thể tải tùy chọn giao diện đã lưu.', error);
     }
 
     themeButton?.addEventListener('click', () => {
         const theme = body.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = theme;
         body.dataset.theme = theme;
         try {
             localStorage.setItem('liveguard-theme', theme);

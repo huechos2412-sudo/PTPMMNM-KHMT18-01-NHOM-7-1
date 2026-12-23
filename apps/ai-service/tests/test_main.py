@@ -169,6 +169,54 @@ class LocalModerationTests(TestCase):
 
         self.assertEqual(sum(decisions), 0)
 
+    def test_ambiguous_standalone_phrase_is_not_classified_as_an_attack(self):
+        text = "mạc đức"
+        payload = ModerateRequest(
+            comment_id=1,
+            stream_id=1,
+            text=text,
+            threshold=0.8,
+            recent_hashes=[main.text_hash(text)],
+        )
+
+        with patch(
+            "main.analyze_with_local_model",
+            side_effect=AssertionError("An ambiguous standalone phrase must use the benign calibration."),
+        ) as analyze:
+            result = moderate(payload, x_simulate_error=None)
+
+        analyze.assert_not_called()
+        self.assertLess(result.spam_score, 0.8)
+        self.assertEqual(result.label, "normal")
+        self.assertIsNone(result.reason)
+
+    def test_demo_abuse_phrases_remain_high_confidence_without_model_inference(self):
+        examples = (
+            "m ngu vl",
+            "đm m ngu",
+            "đồ ngu",
+            "mẹ mày vô giáo dục",
+        )
+
+        for index, text in enumerate(examples, start=1):
+            with self.subTest(text=text):
+                payload = ModerateRequest(
+                    comment_id=index,
+                    stream_id=1,
+                    text=text,
+                    threshold=0.8,
+                )
+                with patch(
+                    "main.analyze_with_local_model",
+                    return_value=LocalModelResult(spam_score=0.05),
+                ) as analyze:
+                    result = moderate(payload, x_simulate_error=None)
+
+                analyze.assert_called_once_with(text, None)
+                self.assertGreaterEqual(result.spam_score, 0.9)
+                self.assertEqual(result.label, "spam")
+                self.assertIsNotNone(result.reason)
+
     def test_repeated_promotional_text_still_triggers_duplicate_rule(self):
         text = "free money click here now"
         payload = ModerateRequest(

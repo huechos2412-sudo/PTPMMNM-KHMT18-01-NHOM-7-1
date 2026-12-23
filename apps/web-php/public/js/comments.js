@@ -2,6 +2,7 @@ import {
     getCommentMutationId,
     getExponentialBackoffDelay,
     getPollingDelay,
+    isTransientPollingError,
     reconcileCommentNode,
 } from './chat-optimistic.js';
 
@@ -29,6 +30,7 @@ import {
     let lastFocusedElement = null;
     let activeActionMenu = null;
     let pushConnected = false;
+    let pushConnecting = false;
     let pushAbortController = null;
     let pushPollRequested = false;
     let pushFlushTimer = null;
@@ -91,14 +93,18 @@ import {
         const author = document.createElement('strong');
         author.className = 'comment-author';
         author.textContent = 'Bạn';
+        const avatar = document.createElement('span');
+        avatar.className = 'comment-avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.textContent = 'B';
         const state = document.createElement('span');
         state.className = 'comment-send-state';
         state.textContent = 'Đang gửi...';
-        head.append(author, state);
-
         const content = document.createElement('p');
+        content.className = 'comment-body';
         content.textContent = body;
-        article.append(head, content);
+        head.append(avatar, author, content, state);
+        article.append(head);
         list.append(article);
         applyFilters();
         if (wasAtBottom && !autoScrollPaused) {
@@ -405,7 +411,7 @@ import {
             head.append(badge);
         }
 
-        if (canModerate) {
+        if (canInspect && comment.status !== 'published') {
             const chip = document.createElement('span');
             chip.className = 'status-chip';
             chip.dataset.status = comment.status;
@@ -413,26 +419,38 @@ import {
             head.append(chip);
         }
         const actionMenu = createCommentActionMenu(comment);
-        if (actionMenu) head.append(actionMenu);
-        const contentParent = targetList === list ? element : document.createElement('div');
-        if (targetList !== list) {
-            contentParent.className = 'moderation-content';
-            element.append(contentParent);
-        }
-        contentParent.append(head);
-
         const content = document.createElement('p');
+        content.className = targetList === list ? 'comment-body' : '';
         content.textContent = comment.body || '';
-        contentParent.append(content);
-
-        if (comment.created_at) {
-            const time = document.createElement('time');
-            time.dateTime = comment.created_at;
-            time.textContent = new Date(comment.created_at).toLocaleTimeString('vi-VN', {
-                hour: '2-digit',
-                minute: '2-digit',
-            });
-            contentParent.append(time);
+        if (targetList === list) {
+            head.append(content);
+            if (comment.created_at) {
+                const time = document.createElement('time');
+                time.dateTime = comment.created_at;
+                time.textContent = new Date(comment.created_at).toLocaleTimeString('vi-VN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                });
+                time.title = new Date(comment.created_at).toLocaleString('vi-VN');
+                head.append(time);
+            }
+            if (actionMenu) head.append(actionMenu);
+            element.append(head);
+        } else {
+            if (actionMenu) head.append(actionMenu);
+            const contentParent = document.createElement('div');
+            contentParent.className = 'moderation-content';
+            contentParent.append(head, content);
+            element.append(contentParent);
+            if (comment.created_at) {
+                const time = document.createElement('time');
+                time.dateTime = comment.created_at;
+                time.textContent = new Date(comment.created_at).toLocaleTimeString('vi-VN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                });
+                contentParent.append(time);
+            }
         }
 
         if (targetList === list) {
@@ -571,6 +589,12 @@ import {
         if (polling) return;
         polling = true;
         let retryDelayMs = 0;
+        let pollTimedOut = false;
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => {
+            pollTimedOut = true;
+            controller.abort();
+        }, 10000);
         try {
             const url = new URL(app.dataset.pollUrl, window.location.origin);
             url.searchParams.set('after_id', String(afterId));
@@ -579,6 +603,7 @@ import {
                 headers: { Accept: 'application/json' },
                 credentials: 'same-origin',
                 cache: 'no-store',
+                signal: controller.signal,
             });
             if (!response.ok) {
                 const error = new Error('Comment polling request failed.');
@@ -624,19 +649,26 @@ import {
             updateVisibleComments();
             updateModerationQueueState();
         } catch (error) {
-            pollFailureCount = Math.min(5, pollFailureCount + 1);
-            retryDelayMs = Math.min(
-                30000,
-                Math.max(
+            const transientFailure = isTransientPollingError(error);
+            pollFailureCount = transientFailure
+                ? Math.min(5, pollFailureCount + 1)
+                : 0;
+            const backoffDelay = transientFailure
+                ? Math.max(
                     getExponentialBackoffDelay(pollFailureCount),
-                    Number(error.retryAfterMs) || 0,
-                ),
-            );
+                    getPollingDelay(pushConnected, document.hidden),
+                )
+                : Math.max(5000, getPollingDelay(false, document.hidden));
+            retryDelayMs = error.httpStatus === 429 && Number(error.retryAfterMs) > 0
+                ? Math.max(backoffDelay, Number(error.retryAfterMs))
+                : Math.min(30000, Math.max(backoffDelay, Number(error.retryAfterMs) || 0));
             const errorCode = Number.isInteger(error.httpStatus)
                 ? String(error.httpStatus)
-                : (error.code === 'invalid_response'
-                    ? 'data'
-                    : (error instanceof TypeError ? 'offline' : 'error'));
+                : (pollTimedOut || error.name === 'AbortError'
+                    ? 'timeout'
+                    : (error.code === 'invalid_response'
+                        ? 'data'
+                        : (error instanceof TypeError ? 'offline' : 'error')));
             const retrySeconds = Math.max(1, Math.ceil(retryDelayMs / 1000));
             const pollFeedback = document.getElementById('chat-poll-feedback');
             if (pollFeedback) {
@@ -646,9 +678,10 @@ import {
             }
             setConnection('disconnected', 'Đang đồng bộ lại');
         } finally {
+            window.clearTimeout(timeoutId);
             polling = false;
-            const delay = pollFailureCount > 0
-                ? (retryDelayMs || getExponentialBackoffDelay(pollFailureCount))
+            const delay = retryDelayMs > 0
+                ? retryDelayMs
                 : (pushPollRequested ? 0 : getPollingDelay(pushConnected, document.hidden));
             pushPollRequested = false;
             pollTimer = window.setTimeout(poll, delay);
@@ -734,73 +767,79 @@ import {
     }
 
     async function connectPush() {
-        if (!app.dataset.pushUrl || !app.dataset.pushToken) return;
+        if (!app.dataset.pushUrl || !app.dataset.pushToken || pushConnecting) return;
+        pushConnecting = true;
+        try {
+            while (true) {
+                const controller = new AbortController();
+                let pushFailureCode = 'offline';
+                pushAbortController = controller;
+                try {
+                    const response = await fetch(app.dataset.pushUrl, {
+                        headers: {
+                            Accept: 'text/event-stream',
+                            Authorization: `Bearer ${app.dataset.pushToken}`,
+                        },
+                        cache: 'no-store',
+                        signal: controller.signal,
+                    });
+                    if (response.status === 401) {
+                        await refreshPushToken();
+                        const error = new Error('Push token refreshed.');
+                        error.httpStatus = 401;
+                        throw error;
+                    }
+                    if (response.status === 403) {
+                        pushFailureCode = '403';
+                        return;
+                    }
+                    if (!response.ok || !response.body) {
+                        const error = new Error('Push stream unavailable.');
+                        error.httpStatus = response.status;
+                        throw error;
+                    }
 
-        while (true) {
-            const controller = new AbortController();
-            let pushFailureCode = 'offline';
-            pushAbortController = controller;
-            try {
-                const response = await fetch(app.dataset.pushUrl, {
-                    headers: {
-                        Accept: 'text/event-stream',
-                        Authorization: `Bearer ${app.dataset.pushToken}`,
-                    },
-                    cache: 'no-store',
-                    signal: controller.signal,
-                });
-                if (response.status === 401) {
-                    await refreshPushToken();
-                    const error = new Error('Push token refreshed.');
-                    error.httpStatus = 401;
-                    throw error;
-                }
-                if (response.status === 403) {
-                    pushFailureCode = '403';
-                    return;
-                }
-                if (!response.ok || !response.body) {
-                    const error = new Error('Push stream unavailable.');
-                    error.httpStatus = response.status;
-                    throw error;
-                }
-
-                pushConnected = true;
-                pushRetryCount = 0;
-                setConnection('connected', 'Chat realtime');
-                requestPoll();
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-                    let frameEnd = buffer.indexOf('\n\n');
-                    while (frameEnd !== -1) {
-                        parseSseFrame(buffer.slice(0, frameEnd));
-                        buffer = buffer.slice(frameEnd + 2);
-                        frameEnd = buffer.indexOf('\n\n');
+                    pushConnected = true;
+                    pushRetryCount = 0;
+                    setConnection('connected', 'Chat realtime');
+                    requestPoll();
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = '';
+                    while (true) {
+                        const { value, done } = await reader.read();
+                        if (done) break;
+                        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+                        let frameEnd = buffer.indexOf('\n\n');
+                        while (frameEnd !== -1) {
+                            parseSseFrame(buffer.slice(0, frameEnd));
+                            buffer = buffer.slice(frameEnd + 2);
+                            frameEnd = buffer.indexOf('\n\n');
+                        }
+                    }
+                } catch (error) {
+                    if (controller.signal.aborted) return;
+                    if (error.name === 'AbortError') return;
+                    pushFailureCode = Number.isInteger(error.httpStatus)
+                        ? String(error.httpStatus)
+                        : 'offline';
+                } finally {
+                    if (pushAbortController === controller) pushAbortController = null;
+                    pushConnected = false;
+                    if (!controller.signal.aborted) {
+                        setConnection('disconnected', `Push ${pushFailureCode} · polling`);
+                        requestPoll();
                     }
                 }
-            } catch (error) {
-                if (controller.signal.aborted) return;
-                if (error.name === 'AbortError') return;
-                pushFailureCode = Number.isInteger(error.httpStatus)
-                    ? String(error.httpStatus)
-                    : 'offline';
-            } finally {
-                if (pushAbortController === controller) pushAbortController = null;
-                pushConnected = false;
-                setConnection('disconnected', `Push ${pushFailureCode} · polling`);
-                requestPoll();
-            }
 
-            pushRetryCount = Math.min(5, pushRetryCount + 1);
-            await new Promise((resolve) => window.setTimeout(
-                resolve,
-                getExponentialBackoffDelay(pushRetryCount),
-            ));
+                pushRetryCount = Math.min(5, pushRetryCount + 1);
+                await new Promise((resolve) => window.setTimeout(
+                    resolve,
+                    getExponentialBackoffDelay(pushRetryCount),
+                ));
+            }
+        } finally {
+            pushConnecting = false;
         }
     }
 
@@ -1373,18 +1412,15 @@ import {
     commentInput?.addEventListener('input', updateCharacterCount);
     updateCharacterCount();
     updateVisibleComments();
+    window.addEventListener('beforeunload', () => {
+        pushAbortController?.abort();
+        window.clearTimeout(pushFlushTimer);
+    });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-            window.clearTimeout(pollTimer);
-            poll();
-            if (app.dataset.pushUrl && app.dataset.pushToken) {
-                connectPush();
-            }
-            window.addEventListener('beforeunload', () => {
-                pushAbortController?.abort();
-                window.clearTimeout(pushFlushTimer);
-            }, { once: true });
+            requestPoll();
         }
     });
     poll();
+    connectPush();
 })();

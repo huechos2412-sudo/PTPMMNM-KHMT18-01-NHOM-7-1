@@ -65,6 +65,7 @@ BENIGN_SHORT_CHAT_PHRASES = frozenset({
     "thank you",
     "gg",
     "good game",
+    "mac duc",
 })
 VIETNAMESE_PROFANITY_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
@@ -190,6 +191,7 @@ def vietnamese_abuse_score(text: str) -> tuple[float, Optional[str]]:
     family_attack_patterns = (
         r"\bme ban\b.{0,100}\bthat vong\b.{0,100}\bsinh ra ban\b",
         r"\bme may\b.{0,100}\bthat vong\b.{0,100}\bsinh ra\b",
+        r"\bme may\b.{0,80}\bvo giao duc\b",
         r"\b(?:do|thang|con)\s+(?:ngu|dien|khon|oc cho)\b",
     )
     if any(re.search(pattern, folded) for pattern in family_attack_patterns):
@@ -246,7 +248,10 @@ def analyze_with_local_model(text: str, streamer_name: Optional[str] = None) -> 
                     "Exact short greetings and acknowledgements such as 'hello', 'xin chao', 'hi', 'ok', "
                     "'cam on', and 'hay qua' are ordinary chat and must stay at 0.05 with no reason, even "
                     "when the same greeting appeared recently. Repetition alone is not spam; repeated ads "
-                    "or repeated promotional content remain suspicious. "
+                    "or repeated promotional content remain suspicious. The exact standalone phrase 'mac duc' "
+                    "is an ambiguous name/sound-alike, not an attack; keep it at 0.05 with no reason. Do not "
+                    "infer hostility from names or phonetic fragments without clear insulting context. Clear "
+                    "direct insults and family attacks remain high-confidence abuse. "
                     "Recognize Vietnamese teencode and separated letters. Don't infer a URL unless present. "
                     "For ordinary chat return score 0.05 and reason null. Otherwise give a short Vietnamese reason."
                 ),

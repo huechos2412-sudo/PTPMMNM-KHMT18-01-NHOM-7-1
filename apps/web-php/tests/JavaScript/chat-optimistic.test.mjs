@@ -4,10 +4,11 @@ import {
     getCommentMutationId,
     getExponentialBackoffDelay,
     getPollingDelay,
+    isTransientPollingError,
     reconcileCommentNode,
 } from '../../public/js/chat-optimistic.js';
 
-test('poll and push retries use jittered exponential backoff with a 30 second cap', () => {
+test('exponential backoff is jittered and capped at 30 seconds by default', () => {
     assert.equal(getExponentialBackoffDelay(1, () => 0.5), 2000);
     assert.equal(getExponentialBackoffDelay(2, () => 0.5), 4000);
     assert.equal(getExponentialBackoffDelay(3, () => 0.5), 8000);
@@ -68,7 +69,17 @@ test('a server comment already rendered by polling removes its optimistic duplic
 });
 
 test('polling remains active at a short interval when push is unavailable', () => {
-    assert.equal(getPollingDelay(false, false), 3000);
-    assert.equal(getPollingDelay(false, true), 4000);
-    assert.equal(getPollingDelay(true, false), 30000);
+    assert.equal(getPollingDelay(false, false), 2000);
+    assert.equal(getPollingDelay(true, false), 2000);
+    assert.equal(getPollingDelay(false, true), 10000);
+    assert.equal(getPollingDelay(true, true), 15000);
+});
+
+test('only network, rate-limit, timeout, and server failures grow polling backoff', () => {
+    assert.equal(isTransientPollingError(new TypeError('offline')), true);
+    assert.equal(isTransientPollingError({ name: 'AbortError' }), true);
+    assert.equal(isTransientPollingError({ httpStatus: 429 }), true);
+    assert.equal(isTransientPollingError({ httpStatus: 503 }), true);
+    assert.equal(isTransientPollingError({ httpStatus: 404 }), false);
+    assert.equal(isTransientPollingError({ httpStatus: 419 }), false);
 });

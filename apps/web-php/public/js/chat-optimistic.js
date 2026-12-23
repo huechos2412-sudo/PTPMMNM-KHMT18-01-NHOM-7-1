@@ -14,6 +14,15 @@ export function getExponentialBackoffDelay(attempt, random = Math.random) {
     return Math.min(30000, Math.round(ceiling * (0.8 + randomFraction * 0.4)));
 }
 
+export function isTransientPollingError(error) {
+    const status = Number(error?.httpStatus);
+
+    return error instanceof TypeError
+        || error?.name === 'AbortError'
+        || status === 429
+        || (status >= 500 && status <= 599);
+}
+
 export function reconcileCommentNode(existingNode, optimisticNode, commentId) {
     if (existingNode && optimisticNode && existingNode !== optimisticNode) {
         optimisticNode.remove();
@@ -29,6 +38,6 @@ export function reconcileCommentNode(existingNode, optimisticNode, commentId) {
 }
 
 export function getPollingDelay(pushConnected, pageHidden) {
-    if (pushConnected) return pageHidden ? 60000 : 30000;
-    return pageHidden ? 4000 : 3000;
+    if (pageHidden) return pushConnected ? 15000 : 10000;
+    return 2000;
 }
