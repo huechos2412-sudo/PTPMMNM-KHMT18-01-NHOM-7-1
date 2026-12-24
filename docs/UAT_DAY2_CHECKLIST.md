@@ -22,11 +22,19 @@ string, API key hoặc nội dung nhạy cảm vào phần bằng chứng.
 | [ ] PASS [ ] FAIL [ ] N/A | Mở nguồn HLS `.m3u8` trên Safari/iOS Safari (nếu nằm trong phạm vi); phát, tua và kiểm tra âm thanh. | Native HLS phát được, trạng thái loading/error dễ nhận biết. | |
 | [ ] PASS [ ] FAIL [ ] N/A | Mở cùng nguồn HLS trên Chrome/Edge và Firefox. | Ghi nhận kết quả từng trình duyệt; không đánh dấu PASS nếu stream không phát. | |
 
-**Lưu ý đã xác minh bằng code:** trang hiện gắn trực tiếp `<source
-type="application/vnd.apple.mpegurl">`; không thấy `hls.js` trong bundle/dependency
-đang dùng. Chromium thường cần MSE player như hls.js cho HLS. Vì vậy HLS trên
-Chrome/Edge là rủi ro đã biết và phải được xác nhận/khắc phục riêng; không suy
-ra kết quả playback từ kiểm tra source code.
+**Lưu ý đã xác minh bằng code:** `apps/web-php/resources/js/app.js` đã tích hợp
+`hls.js/light` (qua Vite) cho trình duyệt không có native HLS và hỗ trợ native HLS
+trên Safari/iOS. Vẫn cần UAT thực tế trên từng trình duyệt trước khi đánh PASS.
+
+### 1b. Livestream thật: OBS Studio → MediaMTX (RTMP 1935) → HLS (8888)
+
+| Kết quả | Thao tác | Kỳ vọng | Bằng chứng/ghi chú |
+|---|---|---|---|
+| [ ] PASS [ ] FAIL [ ] N/A | Mở phòng dùng URL `.m3u8` khi chưa bật MediaMTX hoặc OBS chưa phát. | Hiển thị `poster` chờ 16:9 và trạng thái chờ tự kết nối lại; không lỗi JS chưa bắt; gửi chat và polling vẫn chạy bình thường. | |
+| [ ] PASS [ ] FAIL [ ] N/A | Chạy `.\scripts\start-demo.ps1 -WithMedia` và `-CheckOnly`. | Các cổng `8000`, `8001`, `8010–8013`, `1935`, `8888` đều listening; không xung đột proxy/PHP/FastAPI. | |
+| [ ] PASS [ ] FAIL [ ] N/A | Phát luồng từ OBS tới `stream-<id>` và kiểm tra `http://26.237.45.72:8888/stream-<id>/index.m3u8`. | Playlist trả HTTP 200 và có CORS header cho `http://26.237.45.72:8000`. | |
+| [ ] PASS [ ] FAIL [ ] N/A | Xem đồng thời trên 2 máy qua Radmin cùng mở `http://26.237.45.72:8000/streams/<id>`. | Video + tiếng mượt, chat đa máy đồng bộ tức thì, không HTTP 419. | |
+| [ ] PASS [ ] FAIL [ ] N/A | Dừng OBS giữa chừng rồi bật lại. | Player chuyển về trạng thái chờ không lỗi trang, sau đó tự kết nối lại khi OBS phát lại. | |
 
 ## 2. Drawer nhật ký — bàn phím và accessibility
 

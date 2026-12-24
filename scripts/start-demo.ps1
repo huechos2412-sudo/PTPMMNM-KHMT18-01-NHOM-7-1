@@ -1,6 +1,8 @@
 param(
     [switch]$RestartProxy,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$WithMedia,
+    [string]$MediaMtxPath = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -14,8 +16,26 @@ $proxyScriptPath = Join-Path $repoRoot 'scripts\demo-proxy.py'
 $neonPath = Join-Path $repoRoot '.neon'
 $envPath = Join-Path $webAppPath '.env'
 $backendPorts = @(8010, 8011, 8012, 8013)
+$mediaDir = Join-Path $repoRoot 'infra\media'
+$mediaConfigPath = Join-Path $mediaDir 'mediamtx.yml'
+$mediaPorts = @(1935, 8888)
 $env:MODERATION_ASYNC = 'true'
 $env:DB_PERSISTENT = 'true'
+
+function Resolve-MediaMtxExecutable([string]$customPath) {
+    if ($customPath -and (Test-Path -LiteralPath $customPath)) {
+        return (Resolve-Path -LiteralPath $customPath).Path
+    }
+    $localExe = Join-Path $mediaDir 'mediamtx.exe'
+    if (Test-Path -LiteralPath $localExe) {
+        return $localExe
+    }
+    $cmd = Get-Command mediamtx -ErrorAction SilentlyContinue
+    if ($cmd) {
+        return $cmd.Source
+    }
+    return $null
+}
 
 function Get-DemoPortListeners([int]$port) {
     return @(
@@ -53,7 +73,7 @@ function Get-DemoProxyProcess([int]$processId, [string]$scriptPath) {
 
 if ($CheckOnly) {
     Write-Host 'Check-only mode: no cache, process, or listener was changed.'
-    foreach ($port in (@(8000, 8001) + $backendPorts)) {
+    foreach ($port in (@(8000, 8001) + $backendPorts + $mediaPorts)) {
         $listeners = Get-DemoPortListeners $port
         if ($listeners.Count -eq 0) {
             Write-Host "TCP ${port}: not listening"
@@ -234,6 +254,31 @@ if ($queueWorkerRunning.Count -eq 0) {
     Write-Host 'Laravel queue worker already running; leaving it untouched.'
 }
 
+if ($WithMedia.IsPresent) {
+    $mediamtxExe = Resolve-MediaMtxExecutable $MediaMtxPath
+    $rtmpListeners = @(Get-DemoPortListeners 1935)
+    $hlsListeners = @(Get-DemoPortListeners 8888)
+    if (-not $mediamtxExe) {
+        Write-Warning "MediaMTX executable was not found (checked $mediaDir\mediamtx.exe and PATH). Skipping MediaMTX startup; Laravel and FastAPI continue normally."
+    } elseif (-not (Test-Path -LiteralPath $mediaConfigPath)) {
+        Write-Warning "MediaMTX config was not found at $mediaConfigPath. Skipping MediaMTX startup."
+    } elseif ($rtmpListeners.Count -gt 0 -or $hlsListeners.Count -gt 0) {
+        $existingMedia = Get-CimInstance Win32_Process |
+            Where-Object { $_.CommandLine -match '(?i)mediamtx' }
+        if ($existingMedia.Count -gt 0) {
+            Write-Host 'MediaMTX already listening on port 1935/8888; leaving it untouched.'
+        } else {
+            Write-Warning 'Port 1935 or 8888 is already occupied by another process; skipping MediaMTX startup.'
+        }
+    } else {
+        Start-Process `
+            -FilePath $mediamtxExe `
+            -ArgumentList ('"{0}"' -f $mediaConfigPath) `
+            -WorkingDirectory $mediaDir
+        Write-Host "Started MediaMTX using $mediaConfigPath."
+    }
+}
+
 $deadline = (Get-Date).AddSeconds(20)
 do {
     Start-Sleep -Seconds 1
@@ -243,7 +288,11 @@ do {
 
 Write-Host ''
 Write-Host 'Listener status (no secrets or database connection details are displayed):'
-foreach ($port in (@(8000, 8001) + $backendPorts)) {
+$reportPorts = @(8000, 8001) + $backendPorts
+if ($WithMedia.IsPresent) {
+    $reportPorts += $mediaPorts
+}
+foreach ($port in $reportPorts) {
     $listeners = Get-DemoPortListeners $port
     if ($listeners.Count -eq 0) {
         Write-Warning "TCP $port has no listener."
@@ -253,5 +302,8 @@ foreach ($port in (@(8000, 8001) + $backendPorts)) {
 }
 
 Write-Host 'Demo URL: http://26.237.45.72:8000'
+if ($WithMedia.IsPresent) {
+    Write-Host 'MediaMTX: RTMP tcp/1935, HLS http://26.237.45.72:8888/{stream}/index.m3u8'
+}
 Write-Host 'Laravel demo server: threaded Python proxy -> four PHP backend workers.'
 Write-Host 'No migration or seeder was run.'

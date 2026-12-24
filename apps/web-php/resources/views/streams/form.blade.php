@@ -9,6 +9,10 @@
             'threshold_level',
             \App\Support\ModerationThresholdLevel::fromThreshold($currentThreshold),
         );
+        $mediaHlsBaseUrl = rtrim(trim((string) config('services.media.hls_base_url')), '/');
+        $suggestedHlsUrl = $mediaHlsBaseUrl !== ''
+            ? $mediaHlsBaseUrl.'/'.($stream->exists ? 'stream-'.$stream->id : 'live').'/index.m3u8'
+            : null;
     @endphp
 
     <section class="studio-heading">
@@ -53,6 +57,19 @@
                 <label class="field">Hoặc dán URL MP4/HLS
                     <input type="url" name="media_url" value="{{ old('media_url', $stream->media_url) }}" placeholder="https://...">
                 </label>
+                @if ($suggestedHlsUrl)
+                    <div class="sample-images">
+                        <button type="button" data-fill-hls-url="{{ $suggestedHlsUrl }}">Dùng URL OBS/MediaMTX</button>
+                    </div>
+                    <p class="muted">
+                        Gợi ý HLS: <code>{{ $suggestedHlsUrl }}</code>
+                        @if ($stream->exists)
+                            · Stream Key OBS: <code>stream-{{ $stream->id }}</code>
+                        @else
+                            · Stream Key OBS: <code>live</code> (có thể đổi sang <code>stream-{id}</code> sau khi tạo phòng)
+                        @endif
+                    </p>
+                @endif
                 <div class="sample-images">
                     <button type="button" data-sample="{{ asset('images/live-placeholder.svg') }}">Mẫu 1</button>
                     <button type="button" data-sample="{{ asset('images/live-gaming.svg') }}">Mẫu 2</button>

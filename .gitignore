@@ -4,3 +4,5 @@ node_modules/
 .env.local
 __pycache__/
 *.py[cod]
+infra/media/mediamtx.exe
+infra/media/*.zip

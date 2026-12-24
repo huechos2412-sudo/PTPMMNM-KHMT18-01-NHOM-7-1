@@ -38,6 +38,10 @@ return [
         'comment_ip_rate_limit' => (int) env('CHAT_COMMENT_IP_RATE_LIMIT', 300),
     ],
 
+    'media' => [
+        'hls_base_url' => env('MEDIA_HLS_BASE_URL'),
+    ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],

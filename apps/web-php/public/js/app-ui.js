@@ -79,7 +79,18 @@
             const file = fileInput.files?.[0];
             if (file) replacePreview(URL.createObjectURL(file));
         });
-        urlInput?.addEventListener('change', () => { if (urlInput.value) replacePreview(urlInput.value); });
+        urlInput?.addEventListener('change', () => {
+            if (!urlInput.value || /\.m3u8(?:$|\?)/i.test(urlInput.value)) return;
+            replacePreview(urlInput.value);
+        });
+        form.querySelectorAll('[data-fill-hls-url]').forEach((button) => button.addEventListener('click', () => {
+            const videoRadio = form.querySelector('[name="media_type"][value="video"]');
+            if (videoRadio) videoRadio.checked = true;
+            if (urlInput) {
+                urlInput.value = button.dataset.fillHlsUrl || '';
+                urlInput.focus();
+            }
+        }));
         form.querySelectorAll('[data-sample]').forEach((button) => button.addEventListener('click', () => {
             const imageRadio = form.querySelector('[name="media_type"][value="image"]');
             if (imageRadio) imageRadio.checked = true;
