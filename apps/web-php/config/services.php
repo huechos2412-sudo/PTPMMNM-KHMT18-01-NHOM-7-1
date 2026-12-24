@@ -38,6 +38,11 @@ return [
         'comment_ip_rate_limit' => (int) env('CHAT_COMMENT_IP_RATE_LIMIT', 300),
     ],
 
+    'media' => [
+        'rtmp_url' => env('MEDIA_RTMP_URL', 'rtmp://127.0.0.1:1935/live'),
+        'hls_base_url' => env('MEDIA_HLS_BASE_URL'),
+    ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],

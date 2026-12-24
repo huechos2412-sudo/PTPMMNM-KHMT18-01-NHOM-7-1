@@ -654,3 +654,78 @@ body[data-theme="light"] .comment-menu-item.is-danger, body[data-theme="light"] 
     .yt-main,
     body.sidebar-mini .yt-main { margin-left: 0; }
 }
+
+/* Auto-dismissing toast / flash alert */
+.toast {
+    align-items: flex-start;
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 0.28s ease, transform 0.28s ease;
+}
+.toast.is-dismissing {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-6px);
+}
+.toast-message { flex: 1; min-width: 0; }
+.toast-close {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    flex: 0 0 auto;
+    font-size: 20px;
+    line-height: 1;
+    opacity: 0.75;
+    padding: 0 4px;
+}
+.toast-close:hover, .toast-close:focus-visible { opacity: 1; }
+
+/* YouTube-style horizontal search results */
+.search-summary { margin: 8px 0 18px; }
+.search-summary h1 { font-size: 20px; margin: 0 0 4px; }
+.youtube-search-list { display: grid; gap: 18px; max-width: 1120px; }
+.youtube-search-card { display: grid; gap: 16px; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); }
+.youtube-search-thumb { aspect-ratio: 16 / 9; background: #000; border-radius: 12px; display: block; overflow: hidden; position: relative; }
+.youtube-search-thumb img { height: 100%; object-fit: cover; width: 100%; }
+.youtube-search-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 2px 0; }
+.youtube-search-title { color: var(--text); font-size: 18px; font-weight: 600; line-height: 1.35; }
+.youtube-search-title:hover { text-decoration: none; }
+.youtube-search-stats { color: var(--text-muted); display: flex; flex-wrap: wrap; font-size: 12px; gap: 6px; margin: 0; }
+.youtube-search-channel { align-items: center; color: var(--text-muted); display: inline-flex; font-size: 13px; gap: 8px; width: fit-content; }
+.youtube-channel-avatar-sm { font-size: 11px; height: 24px; width: 24px; }
+.youtube-search-desc { color: var(--text-muted); display: -webkit-box; font-size: 13px; line-height: 1.5; margin: 2px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+@media (max-width: 720px) {
+    .youtube-search-card { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Blocklist management (Streamer & Admin) */
+.blocked-users-header-links { align-items: center; display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+.block-form-grid { align-items: end; display: grid; gap: 12px; grid-template-columns: minmax(220px, 1.4fr) minmax(160px, 0.7fr) auto; margin: 16px 0 22px; }
+.block-form-grid .field { margin: 0; }
+.block-form-grid select { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px; width: 100%; }
+.blocklist-table-wrap { overflow-x: auto; }
+.blocklist-table { border-collapse: collapse; font-size: 13px; min-width: 680px; width: 100%; }
+.blocklist-table th, .blocklist-table td { border-bottom: 1px solid var(--line); padding: 12px 10px; text-align: left; vertical-align: middle; }
+.blocklist-table th { color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.block-role-badge, .block-duration-badge { background: var(--surface-raised); border: 1px solid var(--line); border-radius: 999px; display: inline-block; font-size: 11px; margin-left: 6px; padding: 2px 8px; }
+.block-role-badge.is-admin { border-color: var(--danger); color: var(--danger); }
+.block-role-badge.is-system { color: var(--text-muted); margin-left: 0; }
+.block-duration-badge.is-permanent { margin-left: 0; }
+@media (max-width: 720px) {
+    .block-form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* OBS credentials card on create/edit stream form */
+.obs-credentials-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-top: 16px; padding: 16px; }
+.obs-credentials-card h2 { font-size: 18px; margin: 0 0 12px; }
+.obs-copy-row { align-items: center; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; padding: 10px 0; }
+.obs-copy-row:first-of-type { border-top: 0; padding-top: 0; }
+.obs-copy-row > div { display: grid; gap: 3px; min-width: 0; }
+.obs-copy-label { color: var(--text-muted); font-size: 11px; }
+.obs-copy-row code { font-size: 13px; word-break: break-all; }
+.obs-copy-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.obs-copy-feedback { margin: 8px 0 0; min-height: 16px; }

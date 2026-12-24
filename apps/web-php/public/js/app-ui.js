@@ -79,7 +79,30 @@
             const file = fileInput.files?.[0];
             if (file) replacePreview(URL.createObjectURL(file));
         });
-        urlInput?.addEventListener('change', () => { if (urlInput.value) replacePreview(urlInput.value); });
+        const notifyHlsPreview = (url) => {
+            const hlsVideo = preview?.querySelector('video[data-hls-url]');
+            if (hlsVideo) {
+                hlsVideo.dispatchEvent(new CustomEvent('liveguard:hls-source-change', { detail: { url } }));
+            }
+        };
+        urlInput?.addEventListener('change', () => {
+            if (!urlInput.value) return;
+            if (/\.m3u8(?:$|\?)/i.test(urlInput.value)) {
+                notifyHlsPreview(urlInput.value);
+                return;
+            }
+            replacePreview(urlInput.value);
+        });
+        form.querySelectorAll('[data-fill-hls-url]').forEach((button) => button.addEventListener('click', () => {
+            const videoRadio = form.querySelector('[name="media_type"][value="video"]');
+            if (videoRadio) videoRadio.checked = true;
+            const hlsUrl = button.dataset.fillHlsUrl || '';
+            if (urlInput) {
+                urlInput.value = hlsUrl;
+                urlInput.focus();
+            }
+            if (hlsUrl) notifyHlsPreview(hlsUrl);
+        }));
         form.querySelectorAll('[data-sample]').forEach((button) => button.addEventListener('click', () => {
             const imageRadio = form.querySelector('[name="media_type"][value="image"]');
             if (imageRadio) imageRadio.checked = true;
@@ -191,6 +214,92 @@
                 renderLevel(marker.dataset.thresholdLevel);
                 persistLevel();
             });
+        });
+    });
+
+    // Auto-dismissing flash toasts with manual close and safe timer cleanup
+    const toastTimers = new Map();
+    const dismissToast = (toast) => {
+        if (!toast || toast.dataset.dismissing === 'true') return;
+        toast.dataset.dismissing = 'true';
+        const timer = toastTimers.get(toast);
+        if (timer !== undefined) {
+            window.clearTimeout(timer);
+            toastTimers.delete(toast);
+        }
+        toast.classList.add('is-dismissing');
+        const removeTimer = window.setTimeout(() => {
+            toast.remove();
+            toastTimers.delete(toast);
+        }, 300);
+        toastTimers.set(toast, removeTimer);
+    };
+    const clearAllToastTimers = () => {
+        toastTimers.forEach((timer) => window.clearTimeout(timer));
+        toastTimers.clear();
+    };
+    window.addEventListener('pagehide', clearAllToastTimers, { once: true });
+
+    document.querySelectorAll('[data-toast]').forEach((toast) => {
+        toast.querySelector('[data-toast-close]')?.addEventListener('click', () => dismissToast(toast));
+        const delayMs = Number(toast.dataset.autoDismiss || 4000);
+        if (Number.isFinite(delayMs) && delayMs > 0) {
+            const timer = window.setTimeout(() => dismissToast(toast), delayMs);
+            toastTimers.set(toast, timer);
+        }
+    });
+
+    // Copy buttons with plain-HTTP fallback for Radmin VPN
+    let copyFeedbackTimer = null;
+    window.addEventListener('pagehide', () => {
+        if (copyFeedbackTimer !== null) window.clearTimeout(copyFeedbackTimer);
+    }, { once: true });
+
+    const copyToClipboard = async (text) => {
+        if (navigator.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch {
+                // Fall back to execCommand on HTTP origins.
+            }
+        }
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.append(textarea);
+        textarea.select();
+        let copied = false;
+        try {
+            copied = document.execCommand('copy');
+        } catch {
+            copied = false;
+        }
+        textarea.remove();
+        return copied;
+    };
+
+    document.querySelectorAll('[data-copy-text]').forEach((button) => {
+        button.addEventListener('click', async () => {
+            const text = button.dataset.copyText || '';
+            const ok = await copyToClipboard(text);
+            const card = button.closest('.obs-credentials-card');
+            const feedback = card?.querySelector('[data-copy-feedback]');
+            const originalLabel = button.dataset.originalLabel || button.textContent;
+            button.dataset.originalLabel = originalLabel;
+            button.textContent = ok ? 'Đã chép' : 'Lỗi';
+            if (feedback) {
+                feedback.textContent = ok
+                    ? `Đã sao chép: ${text}`
+                    : 'Không thể sao chép tự động; hãy chọn và copy thủ công.';
+            }
+            if (copyFeedbackTimer !== null) window.clearTimeout(copyFeedbackTimer);
+            copyFeedbackTimer = window.setTimeout(() => {
+                button.textContent = originalLabel;
+                copyFeedbackTimer = null;
+            }, 2000);
         });
     });
 

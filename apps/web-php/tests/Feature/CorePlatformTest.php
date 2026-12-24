@@ -1726,10 +1726,11 @@ class CorePlatformTest extends TestCase
         $this->assertGreaterThan($queueStart, strpos($page, 'This message belongs only in review'));
     }
 
-    public function test_stream_search_matches_public_comments_but_never_pending_comments(): void
+    public function test_stream_search_returns_streams_only_and_never_comments(): void
     {
         $viewer = User::factory()->create(['role' => 'viewer']);
         $stream = $this->stream($viewer);
+        $stream->update(['title' => 'Searchable live room', 'category' => 'Công nghệ']);
         foreach ([
             ['body' => 'A searchable public phrase', 'status' => 'published', 'key' => 'search-published'],
             ['body' => 'A searchable private phrase', 'status' => 'pending_review', 'key' => 'search-pending'],
@@ -1746,7 +1747,9 @@ class CorePlatformTest extends TestCase
 
         $this->get(route('streams.index', ['q' => 'searchable']))
             ->assertOk()
-            ->assertSee('A searchable public phrase')
+            ->assertSee('Searchable live room')
+            ->assertSee('youtube-search-card', false)
+            ->assertDontSee('A searchable public phrase')
             ->assertDontSee('A searchable private phrase');
     }
 
@@ -2782,7 +2785,7 @@ class CorePlatformTest extends TestCase
         $this->get(route('streams.show', $live))->assertOk();
     }
 
-    public function test_only_channel_owner_can_manage_the_channel_block_list(): void
+    public function test_only_channel_owner_and_admin_can_manage_the_channel_block_list(): void
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
         $otherStreamer = User::factory()->create(['role' => 'streamer']);
@@ -2795,14 +2798,107 @@ class CorePlatformTest extends TestCase
         $this->actingAs($viewer)
             ->post(route('channels.blocks.store', $streamer), ['email' => $viewer->email])
             ->assertForbidden();
+        $this->actingAs($streamer)
+            ->get(route('admin.blocks.index'))
+            ->assertForbidden();
         $this->actingAs($admin)
             ->get(route('channels.blocks.index', $streamer))
-            ->assertForbidden();
+            ->assertOk()
+            ->assertSee('Người dùng đã chặn');
 
         $this->actingAs($streamer)
             ->get(route('channels.blocks.index', $streamer))
             ->assertOk()
             ->assertSee('Người dùng đã chặn');
+    }
+
+    public function test_block_expiration_and_admin_global_blocklist_with_null_blocker(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Channel Owner']);
+        $live = $this->stream($streamer);
+        $permanentViewer = User::factory()->create(['role' => 'viewer', 'name' => 'Perm Viewer']);
+        $timedViewer = User::factory()->create(['role' => 'viewer', 'name' => 'Timed Viewer']);
+        $aiViewer = User::factory()->create(['role' => 'viewer', 'name' => 'AI Blocked Viewer']);
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'System Admin']);
+
+        // Default block without duration => permanent (expires_at = null)
+        $this->actingAs($streamer)
+            ->post(route('channels.blocks.store', $streamer), ['email' => $permanentViewer->email])
+            ->assertRedirect();
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $permanentViewer->id,
+            'blocked_by_user_id' => $streamer->id,
+            'expires_at' => null,
+        ]);
+
+        // Timed block => expires_at set; once expired it no longer blocks
+        $this->actingAs($streamer)
+            ->post(route('channels.blocks.store', $streamer), [
+                'email' => $timedViewer->email,
+                'duration' => '1h',
+            ])
+            ->assertRedirect();
+        $this->actingAs($timedViewer)
+            ->get(route('streams.show', $live))
+            ->assertForbidden();
+        DB::table('channel_blocks')
+            ->where('streamer_id', $streamer->id)
+            ->where('blocked_user_id', $timedViewer->id)
+            ->update(['expires_at' => now()->subMinute()]);
+        $this->actingAs($timedViewer)
+            ->get(route('streams.show', $live))
+            ->assertOk();
+
+        // Legacy/AI auto-ban row with blocked_by_user_id = null
+        DB::table('channel_blocks')->insert([
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $aiViewer->id,
+            'blocked_by_user_id' => null,
+            'expires_at' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $adminPage = $this->actingAs($admin)
+            ->get(route('admin.blocks.index'))
+            ->assertOk()
+            ->assertSee('Perm Viewer')
+            ->assertSee('Channel Owner')
+            ->assertSee('AI Blocked Viewer')
+            ->assertSee('Hệ thống / AI')
+            ->assertSee('Vĩnh viễn')
+            ->assertDontSee('Timed Viewer');
+
+        $aiBlockId = DB::table('channel_blocks')
+            ->where('blocked_user_id', $aiViewer->id)
+            ->value('id');
+        $this->actingAs($admin)
+            ->delete(route('admin.blocks.destroy', $aiBlockId))
+            ->assertRedirect();
+        $this->assertDatabaseMissing('channel_blocks', ['id' => $aiBlockId]);
+    }
+
+    public function test_draft_stream_edit_page_shows_stream_id_and_obs_copy_controls(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $this->actingAs($streamer)
+            ->post(route('streams.store'), [
+                'title' => 'OBS Draft Room',
+                'save_draft' => '1',
+                'is_live' => '0',
+            ])
+            ->assertRedirect();
+
+        $draft = Stream::query()->where('owner_id', $streamer->id)->firstOrFail();
+
+        $this->actingAs($streamer)
+            ->get(route('streams.edit', $draft))
+            ->assertOk()
+            ->assertSee('Thông tin phát OBS')
+            ->assertSee('stream-'.$draft->id)
+            ->assertSee('data-copy-text="'.$draft->id.'"', false)
+            ->assertSee('Sao chép');
     }
 
     public function test_hidden_and_deleted_content_is_visible_only_to_owner_and_admin_on_channel_page(): void

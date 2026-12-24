@@ -1,0 +1,36 @@
+# MediaMTX v1.23.0 - minimal config for LiveGuard (HTTP over Radmin VPN)
+logLevel: info
+logDestinations: [stdout]
+
+# Disable unused protocols to reduce attack surface and port conflicts
+rtsp: no
+webrtc: no
+srt: no
+moq: no
+playback: no
+api: no
+metrics: no
+pprof: no
+
+# Ingest RTMP stream from OBS Studio
+rtmp: yes
+rtmpAddress: :1935
+rtmpEncryption: "no"
+
+# Output standard MPEG-TS HLS (single muxed H.264 + AAC playlist, maximum hls.js compatibility over HTTP/Radmin)
+hls: yes
+hlsAddress: :8888
+hlsEncryption: no
+hlsVariant: mpegts
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsAlwaysRemux: yes
+hlsAllowOrigins:
+  - "http://26.237.45.72:8000"
+  - "http://localhost:8000"
+  - "http://127.0.0.1:8000"
+
+# Allow both direct (stream-5) and OBS app/key (live/stream-5) paths
+paths:
+  "~^(live|stream-[0-9]+|live/stream-[0-9]+)$":
+    source: publisher

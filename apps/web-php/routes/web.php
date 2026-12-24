@@ -73,6 +73,10 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/moderation/comments/{comment}/history', [ModerationHistoryController::class, 'show'])
         ->name('moderation.comments.history');
     Route::get('/admin/statistics', [AdminStatisticsController::class, 'index'])->name('admin.statistics');
+    Route::get('/admin/blocked-users', [ChannelBlockController::class, 'adminIndex'])->name('admin.blocks.index');
+    Route::delete('/admin/blocked-users/{block}', [ChannelBlockController::class, 'adminDestroy'])
+        ->whereNumber('block')
+        ->name('admin.blocks.destroy');
     Route::post('/streams/{stream}/comments', [CommentController::class, 'store'])
         ->middleware('throttle:comment-write')
         ->name('streams.comments.store');

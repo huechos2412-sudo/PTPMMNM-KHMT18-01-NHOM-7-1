@@ -8,6 +8,9 @@
         $isImage = ($stream->media_type ?? 'video') === 'image';
         $isHls = ! $isImage && str_ends_with(strtolower(parse_url($sourceUrl, PHP_URL_PATH) ?? ''), '.m3u8');
         $displaySource = str_starts_with($sourceUrl ?? '', '/') ? asset(ltrim($sourceUrl, '/')) : $sourceUrl;
+        $posterUrl = $stream->thumbnail_path
+            ? asset('storage/'.ltrim($stream->thumbnail_path, '/'))
+            : asset('images/live-placeholder.svg');
         $thresholdLevel = \App\Support\ModerationThresholdLevel::fromThreshold((float) $stream->spam_threshold);
         $statusLabels = [
             'published' => 'Đã duyệt',
@@ -47,8 +50,12 @@
                 @if ($isImage)
                     <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
                 @else
-                    <video class="video-player" controls playsinline preload="metadata"
-                        @if ($isHls) data-hls-url="{{ $sourceUrl }}" @endif>
+                    <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}"
+                        @if ($isHls)
+                            data-hls-url="{{ $sourceUrl }}"
+                            data-stream-live="{{ $stream->is_live ? '1' : '0' }}"
+                            data-fallback-url="{{ $posterUrl }}"
+                        @endif>
                         @unless ($isHls)
                             <source src="{{ $displaySource }}" type="video/mp4">
                         @endunless
@@ -56,7 +63,7 @@
                     </video>
                 @endif
                 @if ($isHls)
-                    <p class="player-status" data-player-status role="status">Đang khởi tạo trình phát HLS…</p>
+                    <p class="player-status" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
                 @endif
             </section>
 

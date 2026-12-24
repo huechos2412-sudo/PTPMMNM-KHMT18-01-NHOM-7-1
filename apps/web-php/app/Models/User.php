@@ -87,7 +87,13 @@ class User extends Authenticatable
             'channel_blocks',
             'streamer_id',
             'blocked_user_id',
-        )->withTimestamps();
+        )
+            ->withPivot(['id', 'blocked_by_user_id', 'expires_at'])
+            ->where(function ($query): void {
+                $query->whereNull('channel_blocks.expires_at')
+                    ->orWhere('channel_blocks.expires_at', '>', now());
+            })
+            ->withTimestamps();
     }
 
     public function blockedBy(): BelongsToMany
@@ -97,7 +103,13 @@ class User extends Authenticatable
             'channel_blocks',
             'blocked_user_id',
             'streamer_id',
-        )->withTimestamps();
+        )
+            ->withPivot(['id', 'blocked_by_user_id', 'expires_at'])
+            ->where(function ($query): void {
+                $query->whereNull('channel_blocks.expires_at')
+                    ->orWhere('channel_blocks.expires_at', '>', now());
+            })
+            ->withTimestamps();
     }
 
     public function hasRole(string ...$roles): bool
