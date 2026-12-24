@@ -36,26 +36,14 @@ class StreamController extends Controller
             ->when($search !== '', fn ($query) => $query->where(function ($query) use ($pattern): void {
                 $query->whereRaw('LOWER(title) LIKE ?', [$pattern])
                     ->orWhereRaw('LOWER(description) LIKE ?', [$pattern])
+                    ->orWhereRaw('LOWER(category) LIKE ?', [$pattern])
                     ->orWhereHas('owner', fn ($owner) => $owner->whereRaw('LOWER(name) LIKE ?', [$pattern]));
             }))
             ->orderByDesc('is_live')
             ->orderByDesc('created_at')
             ->get();
-        $commentResults = $search === ''
-            ? collect()
-            : Comment::query()
-                ->with(['stream:id,title', 'user:id,name'])
-                ->where('status', 'published')
-                ->whereHas('stream', fn ($query) => $query
-                    ->publiclyDiscoverable()
-                    ->when($viewer && ! $viewer->hasRole('admin'), fn ($query) => $query
-                        ->whereDoesntHave('owner.blockedUsers', fn ($blockedUsers) => $blockedUsers->whereKey($viewer->id))))
-                ->whereRaw('LOWER(body) LIKE ?', [$pattern])
-                ->latest('id')
-                ->limit(10)
-                ->get();
 
-        return view('streams.index', compact('streams', 'commentResults', 'search'));
+        return view('streams.index', compact('streams', 'search'));
     }
 
     public function show(Request $request, Stream $stream, ChatPushService $chatPush): View|Response

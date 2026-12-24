@@ -11,7 +11,7 @@
             <p>{{ number_format($streamer->subscribers_count) }} người đăng ký · {{ $isLive ? 'Đang trực tiếp' : 'Chưa phát trực tiếp' }}</p>
         </div>
         <div class="channel-profile-actions">
-            @if ($canManage)
+            @if ($canManage || $isAdmin)
                 <a class="button button-quiet" href="{{ route('channels.blocks.index', $streamer) }}">Người dùng đã chặn</a>
             @elseif (auth()->check())
                 @if ($isSubscribed)

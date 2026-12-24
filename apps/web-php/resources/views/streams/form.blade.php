@@ -9,6 +9,23 @@
             'threshold_level',
             \App\Support\ModerationThresholdLevel::fromThreshold($currentThreshold),
         );
+        $mediaRtmpUrl = trim((string) config('services.media.rtmp_url', 'rtmp://127.0.0.1:1935/live'));
+        $mediaHlsBaseUrl = rtrim(trim((string) config('services.media.hls_base_url')), '/');
+        $obsStreamKey = $stream->exists ? 'stream-'.$stream->id : null;
+        $suggestedHlsUrl = ($stream->exists && $mediaHlsBaseUrl !== '')
+            ? $mediaHlsBaseUrl.'/live/'.$obsStreamKey.'/index.m3u8'
+            : null;
+        $existingSourceUrl = (string) ($stream->media_url ?: $stream->stream_source_url);
+        $existingIsHls = $existingSourceUrl !== ''
+            && str_ends_with(strtolower(parse_url($existingSourceUrl, PHP_URL_PATH) ?? ''), '.m3u8');
+        $previewPosterUrl = $stream->thumbnail_path
+            ? asset('storage/'.ltrim($stream->thumbnail_path, '/'))
+            : (($stream->media_type ?? 'video') === 'image' && $stream->media_url
+                ? (str_starts_with($stream->media_url, '/') ? asset(ltrim($stream->media_url, '/')) : $stream->media_url)
+                : asset('images/live-placeholder.svg'));
+        $previewHlsUrl = $existingIsHls
+            ? $existingSourceUrl
+            : ($stream->exists ? $suggestedHlsUrl : null);
         $mediaHlsBaseUrl = rtrim(trim((string) config('services.media.hls_base_url')), '/');
         $suggestedHlsUrl = $mediaHlsBaseUrl !== ''
             ? $mediaHlsBaseUrl.'/'.($stream->exists ? 'stream-'.$stream->id : 'live').'/index.m3u8'
@@ -31,15 +48,67 @@
         @if ($stream->exists) @method('PUT') @endif
         <div class="studio-preview-column">
             <div class="studio-preview" data-preview>
-                @if (($stream->media_type ?? 'video') === 'image' && $stream->media_url)
+                @if ($previewHlsUrl)
+                    <video class="studio-hls-preview" muted autoplay loop playsinline controls preload="metadata"
+                        poster="{{ $previewPosterUrl }}"
+                        data-hls-url="{{ $previewHlsUrl }}"
+                        data-hls-preview="1"
+                        data-stream-live="1"
+                        data-fallback-url="{{ $previewPosterUrl }}"></video>
+                    <span class="studio-preview-status" data-player-status role="status" aria-live="polite">Đang chuẩn bị — Chưa phát trực tiếp</span>
+                @elseif (($stream->media_type ?? 'video') === 'image' && $stream->media_url)
                     <img src="{{ str_starts_with($stream->media_url, '/') ? asset(ltrim($stream->media_url, '/')) : $stream->media_url }}" alt="Xem trước livestream">
+                    <span class="studio-preview-status">Đang chuẩn bị — Chưa phát trực tiếp</span>
                 @elseif ($stream->exists && $stream->stream_source_url)
                     <video src="{{ $stream->stream_source_url }}" muted loop controls></video>
+                    <span class="studio-preview-status">Đang chuẩn bị — Chưa phát trực tiếp</span>
                 @else
                     <img src="{{ asset('images/live-placeholder.svg') }}" alt="Xem trước livestream">
+                    <span class="studio-preview-status">Đang chuẩn bị — Chưa phát trực tiếp</span>
                 @endif
-                <span class="studio-preview-status">Đang chuẩn bị — Chưa phát trực tiếp</span>
             </div>
+
+            <section class="obs-credentials-card" aria-label="Thông tin kết nối OBS">
+                <h2>Thông tin phát OBS</h2>
+                @if ($stream->exists)
+                    <div class="obs-copy-row">
+                        <div>
+                            <span class="obs-copy-label">Stream ID</span>
+                            <code>{{ $stream->id }}</code>
+                        </div>
+                        <button class="small-button" type="button" data-copy-text="{{ $stream->id }}">Sao chép</button>
+                    </div>
+                    <div class="obs-copy-row">
+                        <div>
+                            <span class="obs-copy-label">Stream Key (OBS)</span>
+                            <code>{{ $obsStreamKey }}</code>
+                        </div>
+                        <button class="small-button" type="button" data-copy-text="{{ $obsStreamKey }}">Sao chép</button>
+                    </div>
+                    <div class="obs-copy-row">
+                        <div>
+                            <span class="obs-copy-label">RTMP Server URL</span>
+                            <code>{{ $mediaRtmpUrl }}</code>
+                        </div>
+                        <button class="small-button" type="button" data-copy-text="{{ $mediaRtmpUrl }}">Sao chép</button>
+                    </div>
+                    @if ($suggestedHlsUrl)
+                        <div class="obs-copy-row">
+                            <div>
+                                <span class="obs-copy-label">HLS Playback URL</span>
+                                <code>{{ $suggestedHlsUrl }}</code>
+                            </div>
+                            <div class="obs-copy-actions">
+                                <button class="small-button" type="button" data-copy-text="{{ $suggestedHlsUrl }}">Sao chép</button>
+                                <button class="small-button" type="button" data-fill-hls-url="{{ $suggestedHlsUrl }}">Điền vào URL phát</button>
+                            </div>
+                        </div>
+                    @endif
+                    <p class="muted obs-copy-feedback" data-copy-feedback role="status" aria-live="polite"></p>
+                @else
+                    <p class="muted">Sau khi bấm <strong>“Lưu nháp / Chờ phát”</strong>, hệ thống sẽ tạo phòng ngay và hiển thị <strong>Stream ID</strong>, <strong>Stream Key</strong> và <strong>RTMP Server URL</strong> có nút sao chép tại đây để dán vào OBS trước khi bắt đầu phát.</p>
+                @endif
+            </section>
 
             <div class="media-source-picker">
                 <h2>Nguồn phát tượng trưng</h2>

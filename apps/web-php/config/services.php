@@ -39,6 +39,7 @@ return [
     ],
 
     'media' => [
+        'rtmp_url' => env('MEDIA_RTMP_URL', 'rtmp://127.0.0.1:1935/live'),
         'hls_base_url' => env('MEDIA_HLS_BASE_URL'),
     ],
 

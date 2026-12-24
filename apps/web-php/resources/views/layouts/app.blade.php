@@ -115,6 +115,16 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6Z"/><path d="m9 12 2 2 4-5"/></svg><span>Chọn phòng kiểm duyệt</span>
                     </a>
                 @endif
+                @if (auth()->user()->hasRole('streamer'))
+                    <a href="{{ route('channels.blocks.index', auth()->user()) }}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg><span>Người dùng đã chặn</span>
+                    </a>
+                @endif
+                @if (auth()->user()->hasRole('admin'))
+                    <a href="{{ route('admin.blocks.index') }}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg><span>Danh sách chặn</span>
+                    </a>
+                @endif
             @else
                 <a href="{{ route('login') }}"><span>Đăng nhập để xem kênh của bạn</span></a>
             @endauth
@@ -123,15 +133,24 @@
 
     <main class="yt-main">
         @if (session('status'))
-            <div class="toast toast-success" role="status">{{ session('status') }}</div>
+            <div class="toast toast-success" role="status" data-toast data-auto-dismiss="4000">
+                <span class="toast-message">{{ session('status') }}</span>
+                <button class="toast-close" type="button" data-toast-close aria-label="Đóng thông báo">×</button>
+            </div>
         @endif
         @if (session('error'))
-            <div class="toast toast-error" role="alert">{{ session('error') }}</div>
+            <div class="toast toast-error" role="alert" data-toast data-auto-dismiss="4000">
+                <span class="toast-message">{{ session('error') }}</span>
+                <button class="toast-close" type="button" data-toast-close aria-label="Đóng thông báo">×</button>
+            </div>
         @endif
         @if ($errors->any())
-            <div class="toast toast-error" role="alert">
-                <strong>Chưa thể hoàn tất thao tác</strong>
-                <ul>@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
+            <div class="toast toast-error" role="alert" data-toast data-auto-dismiss="5000">
+                <div class="toast-message">
+                    <strong>Chưa thể hoàn tất thao tác</strong>
+                    <ul>@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
+                </div>
+                <button class="toast-close" type="button" data-toast-close aria-label="Đóng thông báo">×</button>
             </div>
         @endif
         @yield('content')
