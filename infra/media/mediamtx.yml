@@ -34,39 +34,3 @@ hlsAllowOrigins:
 paths:
   "~^(live|stream-[0-9]+|live/stream-[0-9]+)$":
     source: publisher
-# MediaMTX v1.x - minimal config for LiveGuard (HTTP over Radmin VPN)
-logLevel: info
-logDestinations: [stdout]
-
-# Disable unused protocols to reduce attack surface and port conflicts
-rtsp: no
-webrtc: no
-srt: no
-playback: no
-api: no
-metrics: no
-pprof: no
-
-# Ingest RTMP stream from OBS Studio
-rtmp: yes
-rtmpAddress: :1935
-rtmpEncryption: "no"
-
-# Output low-latency HLS for browser playback (hls.js / Safari native)
-hls: yes
-hlsAddress: :8888
-hlsEncryption: no
-hlsVariant: lowLatency
-hlsSegmentCount: 7
-hlsSegmentDuration: 1s
-hlsPartDuration: 200ms
-hlsAlwaysRemux: yes
-hlsAllowOrigins:
-  - "http://26.237.45.72:8000"
-  - "http://localhost:8000"
-  - "http://127.0.0.1:8000"
-
-# Restrict allowed stream paths (e.g. live, stream-1, stream-2)
-paths:
-  "~^(live|stream-[0-9]+)$":
-    source: publisher
