@@ -2909,6 +2909,77 @@ class CorePlatformTest extends TestCase
             ->assertSee('Sao chép');
     }
 
+    public function test_reset_live_streams_command_transitions_live_rooms_to_ended_and_preserves_history(): void
+    {
+        $streamerA = User::factory()->create(['role' => 'streamer']);
+        $streamerB = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+
+        $liveA = $this->stream($streamerA);
+        $liveB = $this->stream($streamerB);
+        $draft = Stream::create([
+            'owner_id' => $streamerA->id,
+            'title' => 'Draft room untouched',
+            'stream_source_url' => '/images/live-placeholder.svg',
+            'media_type' => 'image',
+            'media_url' => '/images/live-placeholder.svg',
+            'is_live' => false,
+            'status' => 'draft',
+            'spam_threshold' => 0.60,
+        ]);
+
+        $comment = Comment::create([
+            'stream_id' => $liveA->id,
+            'user_id' => $viewer->id,
+            'body' => 'Keep this comment history',
+            'status' => 'published',
+            'moderation_source' => 'manual',
+            'idempotency_key' => 'reset-live-keep-comment',
+        ]);
+        $log = ModerationLog::create([
+            'comment_id' => $comment->id,
+            'actor_id' => $streamerA->id,
+            'actor_role' => 'streamer',
+            'action' => 'approve',
+            'old_status' => 'pending_review',
+            'new_status' => 'published',
+            'new_reason' => 'Approved before stop',
+        ]);
+
+        // Non-numeric MediaMTX path should exit cleanly and leave DB untouched.
+        $this->artisan('streams:reset-live', ['--path' => 'live'])
+            ->assertSuccessful();
+        $this->assertTrue($liveA->fresh()->is_live);
+        $this->assertTrue($liveB->fresh()->is_live);
+
+        // Path-scoped reset should end only stream A.
+        $this->artisan('streams:reset-live', ['--path' => 'live/stream-'.$liveA->id])
+            ->assertSuccessful();
+        $this->assertFalse($liveA->fresh()->is_live);
+        $this->assertSame('ended', $liveA->fresh()->status);
+        $this->assertTrue($liveB->fresh()->is_live);
+        $this->assertSame('live', $liveB->fresh()->status);
+        $this->assertSame('draft', $draft->fresh()->status);
+
+        // Global reset should end remaining live stream B without touching draft or history.
+        $this->artisan('streams:reset-live')
+            ->assertSuccessful();
+        $this->assertFalse($liveB->fresh()->is_live);
+        $this->assertSame('ended', $liveB->fresh()->status);
+        $this->assertSame('draft', $draft->fresh()->status);
+        $this->assertDatabaseHas('comments', ['id' => $comment->id, 'body' => 'Keep this comment history']);
+        $this->assertDatabaseHas('moderation_logs', ['id' => $log->id, 'new_reason' => 'Approved before stop']);
+
+        // Ended stream remains publicly discoverable with OFFLINE / ĐÃ KẾT THÚC badge.
+        $this->get(route('streams.show', $liveA))
+            ->assertOk()
+            ->assertSee('ĐÃ KẾT THÚC');
+
+        // Invalid --stream-id fails gracefully.
+        $this->artisan('streams:reset-live', ['--stream-id' => 'abc'])
+            ->assertExitCode(2);
+    }
+
     public function test_hidden_and_deleted_content_is_visible_only_to_owner_and_admin_on_channel_page(): void
     {
         $owner = User::factory()->create(['role' => 'streamer']);
