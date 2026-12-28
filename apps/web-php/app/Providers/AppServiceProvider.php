@@ -105,9 +105,11 @@ class AppServiceProvider extends ServiceProvider
                     ->whereDoesntHave('blockedUsers', fn ($query) => $query->whereKey($user->id))
                     ->withCount(['streams as live_streams_count' => fn ($query) => $query
                         ->where('status', 'live')
+                        ->where('is_live', true)
                         ->where('visibility', 'public')])
+                    ->orderByDesc('live_streams_count')
                     ->orderBy('name')
-                    ->limit(6)
+                    ->limit(12)
                     ->get()
                 : collect();
             $view->with('sidebarChannels', $sidebarChannels);

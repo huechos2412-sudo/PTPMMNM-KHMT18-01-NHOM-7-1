@@ -38,11 +38,83 @@ class Stream extends Model
         ];
     }
 
+    /**
+     * @return list<string>
+     */
+    public static function categories(): array
+    {
+        return ['Trò chơi', 'Âm nhạc', 'Trò chuyện', 'Giáo dục', 'Công nghệ'];
+    }
+
     public function scopePubliclyDiscoverable(Builder $query): Builder
     {
         return $query
             ->where('visibility', 'public')
             ->whereIn('status', ['live', 'ended']);
+    }
+
+    public function scopeActuallyLive(Builder $query): Builder
+    {
+        return $query
+            ->where('status', 'live')
+            ->where('is_live', true);
+    }
+
+    public function isActuallyLive(): bool
+    {
+        return $this->status === 'live' && (bool) $this->is_live;
+    }
+
+    public function statusBadgeText(bool $verbose = false): string
+    {
+        if ($this->trashed()) {
+            return 'ĐÃ XÓA';
+        }
+        if ($this->visibility === 'hidden') {
+            return 'ĐÃ ẨN';
+        }
+        if ($this->status === 'draft') {
+            return 'NHÁP';
+        }
+        if ($this->isActuallyLive()) {
+            return 'TRỰC TIẾP';
+        }
+
+        return $verbose ? 'ĐÃ KẾT THÚC' : 'OFFLINE';
+    }
+
+    public function fallbackThumbnailUrl(): string
+    {
+        $file = match (mb_strtolower(trim((string) $this->category))) {
+            'trò chơi', 'gaming', 'game' => 'images/live-gaming.svg',
+            'âm nhạc', 'music' => 'images/live-music.svg',
+            'trò chuyện', 'chat', 'talkshow', 'podcast' => 'images/live-chat.svg',
+            'giáo dục', 'education', 'học tập' => 'images/live-education.svg',
+            'công nghệ', 'tech', 'lập trình' => 'images/live-tech.svg',
+            default => 'images/live-placeholder.svg',
+        };
+
+        return asset($file);
+    }
+
+    public function thumbnailUrl(): string
+    {
+        $thumb = trim((string) $this->thumbnail_path);
+        if ($thumb !== '') {
+            return str_starts_with($thumb, 'http://') || str_starts_with($thumb, 'https://')
+                ? $thumb
+                : asset('storage/'.ltrim($thumb, '/'));
+        }
+
+        if (($this->media_type ?? 'video') === 'image' && filled($this->media_url)) {
+            $media = trim((string) $this->media_url);
+
+            return str_starts_with($media, '/')
+                ? asset(ltrim($media, '/'))
+                : $media;
+        }
+
+        return $this->fallbackThumbnailUrl();
     }
 
     public function isBlockedFor(?User $viewer): bool

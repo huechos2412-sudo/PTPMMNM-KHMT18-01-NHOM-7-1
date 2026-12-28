@@ -18,11 +18,9 @@
         $existingSourceUrl = (string) ($stream->media_url ?: $stream->stream_source_url);
         $existingIsHls = $existingSourceUrl !== ''
             && str_ends_with(strtolower(parse_url($existingSourceUrl, PHP_URL_PATH) ?? ''), '.m3u8');
-        $previewPosterUrl = $stream->thumbnail_path
-            ? asset('storage/'.ltrim($stream->thumbnail_path, '/'))
-            : (($stream->media_type ?? 'video') === 'image' && $stream->media_url
-                ? (str_starts_with($stream->media_url, '/') ? asset(ltrim($stream->media_url, '/')) : $stream->media_url)
-                : asset('images/live-placeholder.svg'));
+        $previewPosterUrl = $stream->exists
+            ? $stream->thumbnailUrl()
+            : asset('images/live-placeholder.svg');
         $previewHlsUrl = $existingIsHls
             ? $existingSourceUrl
             : ($stream->exists ? $suggestedHlsUrl : null);
@@ -140,9 +138,11 @@
                     </p>
                 @endif
                 <div class="sample-images">
-                    <button type="button" data-sample="{{ asset('images/live-placeholder.svg') }}">Mẫu 1</button>
-                    <button type="button" data-sample="{{ asset('images/live-gaming.svg') }}">Mẫu 2</button>
-                    <button type="button" data-sample="{{ asset('images/live-music.svg') }}">Mẫu 3</button>
+                    <button type="button" data-sample="{{ asset('images/live-gaming.svg') }}">Trò chơi</button>
+                    <button type="button" data-sample="{{ asset('images/live-music.svg') }}">Âm nhạc</button>
+                    <button type="button" data-sample="{{ asset('images/live-chat.svg') }}">Trò chuyện</button>
+                    <button type="button" data-sample="{{ asset('images/live-education.svg') }}">Giáo dục</button>
+                    <button type="button" data-sample="{{ asset('images/live-tech.svg') }}">Công nghệ</button>
                 </div>
                 <input type="hidden" name="stream_source_url" value="{{ old('stream_source_url', $stream->stream_source_url) }}">
             </div>
@@ -162,9 +162,12 @@
                     <label><input type="radio" name="category" value="{{ $category }}" @checked(old('category', $stream->category) === $category || (!$stream->exists && $category === 'Trò chơi'))><span>{{ $category }}</span></label>
                 @endforeach
             </fieldset>
-            <label class="field">Ảnh thu nhỏ
-                <input type="file" name="thumbnail" accept="image/jpeg,image/png,image/webp">
+            <label class="field">Ảnh thu nhỏ (Thumbnail 16:9)
+                <input type="file" name="thumbnail" accept="image/jpeg,image/png,image/webp" data-thumbnail-input>
             </label>
+            <div class="studio-thumb-preview" data-thumbnail-preview>
+                <img src="{{ $previewPosterUrl }}" alt="Xem trước ảnh thu nhỏ livestream">
+            </div>
             <fieldset class="studio-threshold-fieldset">
                 <legend>Ngưỡng kiểm duyệt bình luận</legend>
                 @include('streams.partials.threshold-picker', [

@@ -8,6 +8,7 @@ use App\Models\Stream;
 use App\Models\User;
 use App\Services\ChatPushService;
 use App\Support\ModerationThresholdLevel;
+use App\Support\StreamViewerTracker;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -23,27 +24,67 @@ class StreamController extends Controller
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
+            'live' => ['nullable'],
+            'status' => ['nullable', 'string', 'in:all,live,ended'],
+            'category' => ['nullable', 'string', 'max:50'],
+            'sort' => ['nullable', 'string', 'in:newest,comments,subscribers'],
         ]);
         $search = trim($validated['q'] ?? '');
         $pattern = '%'.mb_strtolower($search).'%';
+        $statusFilter = $validated['status'] ?? ($request->boolean('live') ? 'live' : 'all');
+        $category = trim((string) ($validated['category'] ?? ''));
+        if (! in_array($category, Stream::categories(), true)) {
+            $category = '';
+        }
+        $sort = $validated['sort'] ?? 'newest';
 
         $viewer = $request->user();
-        $streams = Stream::query()
+        $streamsQuery = Stream::query()
             ->publiclyDiscoverable()
-            ->with('owner:id,name')
+            ->with(['owner' => fn ($owner) => $owner->select('id', 'name')->withCount('subscribers')])
+            ->withCount(['comments as published_comments_count' => fn ($comments) => $comments->where('status', 'published')])
             ->when($viewer && ! $viewer->hasRole('admin'), fn ($query) => $query
                 ->whereDoesntHave('owner.blockedUsers', fn ($blockedUsers) => $blockedUsers->whereKey($viewer->id)))
+            ->when($statusFilter === 'live', fn ($query) => $query->actuallyLive())
+            ->when($statusFilter === 'ended', fn ($query) => $query->where(function ($sub): void {
+                $sub->where('status', 'ended')->orWhere('is_live', false);
+            }))
+            ->when($category !== '', fn ($query) => $query->where('category', $category))
             ->when($search !== '', fn ($query) => $query->where(function ($query) use ($pattern): void {
                 $query->whereRaw('LOWER(title) LIKE ?', [$pattern])
                     ->orWhereRaw('LOWER(description) LIKE ?', [$pattern])
                     ->orWhereRaw('LOWER(category) LIKE ?', [$pattern])
                     ->orWhereHas('owner', fn ($owner) => $owner->whereRaw('LOWER(name) LIKE ?', [$pattern]));
             }))
-            ->orderByDesc('is_live')
-            ->orderByDesc('created_at')
-            ->get();
+            ->orderByRaw('CASE WHEN status = ? AND is_live = ? THEN 0 ELSE 1 END', ['live', true]);
 
-        return view('streams.index', compact('streams', 'search'));
+        match ($sort) {
+            'comments' => $streamsQuery->orderByDesc('published_comments_count')->orderByDesc('created_at'),
+            'subscribers' => $streamsQuery->orderByDesc(
+                DB::table('channel_subscriptions')
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('channel_subscriptions.streamer_id', 'streams.owner_id'),
+            )->orderByDesc('created_at'),
+            default => $streamsQuery->orderByDesc('created_at'),
+        };
+
+        $streams = $streamsQuery->get();
+        $liveIds = $streams
+            ->filter(fn (Stream $stream): bool => $stream->isActuallyLive())
+            ->pluck('id')
+            ->all();
+        $activeViewersByStream = StreamViewerTracker::countsFor($liveIds);
+        $hasActiveFilters = $search !== '' || $statusFilter !== 'all' || $category !== '' || $sort !== 'newest';
+
+        return view('streams.index', compact(
+            'streams',
+            'search',
+            'statusFilter',
+            'category',
+            'sort',
+            'activeViewersByStream',
+            'hasActiveFilters',
+        ));
     }
 
     public function show(Request $request, Stream $stream, ChatPushService $chatPush): View|Response
@@ -99,6 +140,9 @@ class StreamController extends Controller
                 ->get()
             : collect();
 
+        $activeViewersCount = StreamViewerTracker::record($stream, $request);
+        $publishedCommentsCount = $stream->comments()->where('status', 'published')->count();
+
         return view('streams.show', compact(
             'stream',
             'comments',
@@ -112,6 +156,8 @@ class StreamController extends Controller
             'canSubscribe',
             'isSubscribed',
             'pushSettings',
+            'activeViewersCount',
+            'publishedCommentsCount',
         ));
     }
 

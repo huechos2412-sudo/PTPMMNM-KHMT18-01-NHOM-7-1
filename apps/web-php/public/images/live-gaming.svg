@@ -1,1 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#141e30"/><stop offset="1" stop-color="#243b55"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><path d="M380 410h520l55 110H325z" fill="#6d5dfc"/><circle cx="505" cy="465" r="18" fill="#fff"/><circle cx="775" cy="465" r="18" fill="#ff4058"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0a0c18"/>
+      <stop offset="50%" stop-color="#13162d"/>
+      <stop offset="100%" stop-color="#0b0816"/>
+    </linearGradient>
+    <radialGradient id="gPurple" cx="30%" cy="35%" r="48%">
+      <stop offset="0%" stop-color="#7c3aed" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gCyan" cx="76%" cy="62%" r="44%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#a78bfa" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <rect width="1280" height="720" fill="url(#grid)"/>
+  <rect width="1280" height="720" fill="url(#gPurple)"/>
+  <rect width="1280" height="720" fill="url(#gCyan)"/>
+  <g transform="translate(640 356)">
+    <path d="M-210 20 C-210 -65 -140 -95 -65 -95 H65 C140 -95 210 -65 210 20 L236 125 C248 168 202 195 164 166 L108 115 C88 97 64 88 38 88 H-38 C-64 88 -88 97 -108 115 L-164 166 C-202 195 -248 168 -236 125 Z" fill="#181b35" fill-opacity="0.92" stroke="#8b5cf6" stroke-opacity="0.45" stroke-width="4"/>
+    <path d="M-135 -18 H-67 M-101 -52 V16" stroke="#e2e8f0" stroke-width="18" stroke-linecap="round"/>
+    <circle cx="105" cy="-42" r="14" fill="#22d3ee"/>
+    <circle cx="143" cy="-8" r="14" fill="#f43f5e"/>
+    <circle cx="105" cy="26" r="14" fill="#4ade80"/>
+    <circle cx="67" cy="-8" r="14" fill="#facc15"/>
+    <circle cx="-38" cy="30" r="22" fill="#0f172a" stroke="#6366f1" stroke-width="5"/>
+    <circle cx="38" cy="30" r="22" fill="#0f172a" stroke="#22d3ee" stroke-width="5"/>
+    <rect x="-26" y="-58" width="52" height="12" rx="6" fill="#334155"/>
+  </g>
+  <rect x="0" y="714" width="1280" height="6" fill="#7c3aed" fill-opacity="0.7"/>
+</svg>

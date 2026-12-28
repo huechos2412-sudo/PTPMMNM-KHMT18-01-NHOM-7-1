@@ -25,9 +25,43 @@
                 <span>LiveGuard</span>
             </a>
         </div>
+        @php
+            $currentQuery = trim((string) request('q', ''));
+            $currentStatus = request('status') ?: (request()->boolean('live') ? 'live' : 'all');
+            $currentCategory = trim((string) request('category', ''));
+            $currentSort = trim((string) request('sort', 'newest'));
+            $isStreamsIndex = request()->routeIs('streams.index');
+            $isHomeActive = $isStreamsIndex && $currentStatus === 'all' && $currentCategory === '' && $currentQuery === '';
+            $isLiveNavActive = $isStreamsIndex && $currentStatus === 'live';
+            $isOwnChannel = auth()->check()
+                && request()->routeIs('channels.show')
+                && request()->route('streamer')?->id === auth()->id();
+            $ownChannelTab = request()->query('tab', 'home');
+            $sidebarCategories = [
+                'Trò chơi' => 'M4 12h4m-2-2v4m8-1h.01M16 11h.01M7 6h10a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4Z',
+                'Âm nhạc' => 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+                'Trò chuyện' => 'M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z',
+                'Giáo dục' => 'M2 7l10-4 10 4-10 4L2 7Zm4 2v6c0 2 2.7 4 6 4s6-2 6-4V9',
+                'Công nghệ' => 'M8 9l-3 3 3 3m8-6l3 3-3 3m-3-8-2 10',
+            ];
+        @endphp
         <form class="yt-search" method="GET" action="{{ route('streams.index') }}" role="search">
             <label class="sr-only" for="global-search">Tìm kiếm livestream</label>
-            <input id="global-search" type="search" name="q" value="{{ request('q') }}" placeholder="Tìm kiếm">
+            <input id="global-search" type="search" name="q" value="{{ request('q') }}" placeholder="Tìm kiếm phòng, kênh, danh mục…">
+            @if ($currentCategory !== '')
+                <input type="hidden" name="category" value="{{ $currentCategory }}">
+            @endif
+            @if ($currentStatus === 'live')
+                <input type="hidden" name="live" value="1">
+            @elseif ($currentStatus === 'ended')
+                <input type="hidden" name="status" value="ended">
+            @endif
+            @if ($currentSort !== '' && $currentSort !== 'newest')
+                <input type="hidden" name="sort" value="{{ $currentSort }}">
+            @endif
+            @if ($currentQuery !== '')
+                <a class="yt-search-clear" href="{{ route('streams.index', array_filter(['category' => $currentCategory ?: null, 'status' => $currentStatus !== 'all' ? $currentStatus : null, 'sort' => $currentSort !== 'newest' ? $currentSort : null])) }}" aria-label="Xóa từ khóa tìm kiếm" title="Xóa tìm kiếm">×</a>
+            @endif
             <button type="submit" aria-label="Tìm kiếm">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg>
             </button>
@@ -39,8 +73,8 @@
             <div class="create-menu">
                 @auth
                     @if ($activeStreamerStream)
-                        <a class="create-button" href="{{ $activeStreamerStream->status === 'live' ? route('streams.show', $activeStreamerStream) : route('streams.edit', $activeStreamerStream) }}">
-                            {{ $activeStreamerStream->status === 'live' ? 'Đang phát' : 'Phòng đang chuẩn bị' }}
+                        <a class="create-button" href="{{ $activeStreamerStream->isActuallyLive() ? route('streams.show', $activeStreamerStream) : route('streams.edit', $activeStreamerStream) }}">
+                            {{ $activeStreamerStream->isActuallyLive() ? 'Đang phát' : 'Phòng đang chuẩn bị' }}
                         </a>
                     @else
                         <button class="create-button" type="button" aria-expanded="false">+ Tạo</button>
@@ -111,55 +145,89 @@
         </div>
     </header>
 
-    <aside class="yt-sidebar" aria-label="Điều hướng">
+    <div class="sidebar-backdrop" data-sidebar-backdrop hidden aria-hidden="true"></div>
+    <aside class="yt-sidebar" id="yt-sidebar" aria-label="Điều hướng">
         <nav class="sidebar-nav">
-            <a class="{{ request()->routeIs('streams.index') ? 'active' : '' }}" href="{{ route('streams.index') }}">
+            <a class="{{ $isHomeActive ? 'active' : '' }}" href="{{ route('streams.index') }}" @if ($isHomeActive) aria-current="page" @endif>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3Z"/></svg><span>Trang chủ</span>
             </a>
-            <a href="{{ route('streams.index') }}?live=1">
+            <a class="{{ $isLiveNavActive ? 'active' : '' }}" href="{{ route('streams.index', ['live' => 1]) }}" @if ($isLiveNavActive) aria-current="page" @endif>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3Z"/></svg><span>Đang trực tiếp</span>
             </a>
+            @auth
+                <a class="sidebar-create-mobile {{ request()->routeIs('streams.create') ? 'active' : '' }}" href="{{ $activeStreamerStream ? ($activeStreamerStream->isActuallyLive() ? route('streams.show', $activeStreamerStream) : route('streams.edit', $activeStreamerStream)) : route('streams.create') }}">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>{{ $activeStreamerStream ? ($activeStreamerStream->isActuallyLive() ? 'Phòng đang phát' : 'Phòng đang chuẩn bị') : 'Tạo livestream' }}</span>
+                </a>
+            @endauth
+
+            <div class="sidebar-divider"></div>
+            <p class="sidebar-heading">Danh mục</p>
+            @foreach ($sidebarCategories as $catName => $iconPath)
+                @php
+                    $isCatActive = $isStreamsIndex && $currentCategory === $catName;
+                @endphp
+                <a class="{{ $isCatActive ? 'active' : '' }}" href="{{ route('streams.index', ['category' => $catName]) }}" @if ($isCatActive) aria-current="page" @endif>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ $iconPath }}"/></svg><span>{{ $catName }}</span>
+                </a>
+            @endforeach
+
             <div class="sidebar-divider"></div>
             <p class="sidebar-heading">Kênh đăng ký</p>
             @forelse (($sidebarChannels ?? collect()) as $channel)
-                <a class="sidebar-channel" href="{{ route('channels.show', $channel) }}" title="{{ $channel->name }}">
-                    <span class="channel-avatar-mini">{{ mb_substr($channel->name, 0, 1) }}</span>
+                @php
+                    $isChannelActive = request()->routeIs('channels.show') && request()->route('streamer')?->id === $channel->id;
+                @endphp
+                <a class="sidebar-channel {{ $isChannelActive ? 'active' : '' }}" href="{{ route('channels.show', $channel) }}" title="{{ $channel->name }}" @if ($isChannelActive) aria-current="page" @endif>
+                    <span class="channel-avatar-mini" style="background-color: {{ \App\Support\AvatarColor::for($channel->id, $channel->name) }}">{{ mb_strtoupper(mb_substr($channel->name, 0, 1)) }}</span>
                     <span>{{ $channel->name }}</span>
-                    @if ($channel->live_streams_count > 0)<i class="live-dot" title="Đang live"></i>@endif
+                    @if ($channel->live_streams_count > 0)<i class="live-dot" title="Đang phát trực tiếp" aria-label="Đang phát trực tiếp"></i>@endif
                 </a>
             @empty
                 @auth
                     <p class="sidebar-empty">Chưa đăng ký kênh nào.</p>
                 @else
-                    <a href="{{ route('login') }}"><span>Đăng nhập để đăng ký kênh</span></a>
+                    <a href="{{ route('login') }}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/></svg><span>Đăng nhập để đăng ký</span>
+                    </a>
                 @endauth
             @endforelse
+
             <div class="sidebar-divider"></div>
             <p class="sidebar-heading">Bạn</p>
             @auth
-                <a class="{{ request()->routeIs('channels.show') && request()->route('streamer')?->id === auth()->id() ? 'active' : '' }}" href="{{ route('channels.show', auth()->user()) }}">
+                <a class="{{ $isOwnChannel && $ownChannelTab !== 'live' ? 'active' : '' }}" href="{{ route('channels.show', auth()->user()) }}" @if ($isOwnChannel && $ownChannelTab !== 'live') aria-current="page" @endif>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/></svg><span>Kênh của bạn</span>
                 </a>
-                <a href="{{ route('channels.show', ['streamer' => auth()->user(), 'tab' => 'home']) }}">
+                <a class="{{ $isOwnChannel && $ownChannelTab === 'live' ? 'active' : '' }}" href="{{ route('channels.show', ['streamer' => auth()->user(), 'tab' => 'live']) }}" @if ($isOwnChannel && $ownChannelTab === 'live') aria-current="page" @endif>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg><span>Phòng đã tạo</span>
                 </a>
-                @if (auth()->user()->hasRole('moderator'))
-                    <a href="{{ route('streams.index') }}">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6Z"/><path d="m9 12 2 2 4-5"/></svg><span>Chọn phòng kiểm duyệt</span>
+                @if (auth()->user()->hasRole('moderator') || auth()->user()->hasRole('admin'))
+                    <a class="{{ request()->routeIs('moderation.index') ? 'active' : '' }}" href="{{ route('moderation.index') }}" @if (request()->routeIs('moderation.index')) aria-current="page" @endif>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6Z"/><path d="m9 12 2 2 4-5"/></svg><span>Hàng chờ kiểm duyệt</span>
                     </a>
                 @endif
                 @if (auth()->user()->hasRole('streamer'))
-                    <a href="{{ route('channels.blocks.index', auth()->user()) }}">
+                    <a class="{{ request()->routeIs('channels.blocks.index') ? 'active' : '' }}" href="{{ route('channels.blocks.index', auth()->user()) }}" @if (request()->routeIs('channels.blocks.index')) aria-current="page" @endif>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg><span>Người dùng đã chặn</span>
                     </a>
                 @endif
                 @if (auth()->user()->hasRole('admin'))
-                    <a href="{{ route('admin.blocks.index') }}">
+                    <div class="sidebar-divider"></div>
+                    <p class="sidebar-heading">Quản trị</p>
+                    <a class="{{ request()->routeIs('admin.statistics') ? 'active' : '' }}" href="{{ route('admin.statistics') }}" @if (request()->routeIs('admin.statistics')) aria-current="page" @endif>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m6 10V4m6 16v-7m4 7H2"/></svg><span>Thống kê</span>
+                    </a>
+                    <a class="{{ request()->routeIs('admin.reports.index') ? 'active' : '' }}" href="{{ route('admin.reports.index') }}" @if (request()->routeIs('admin.reports.index')) aria-current="page" @endif>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h11l1 4h4v9h-7l-1-4H4V4Zm0 13v4"/></svg><span>Báo cáo vi phạm</span>
+                    </a>
+                    <a class="{{ request()->routeIs('admin.blocks.index') ? 'active' : '' }}" href="{{ route('admin.blocks.index') }}" @if (request()->routeIs('admin.blocks.index')) aria-current="page" @endif>
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg><span>Danh sách chặn</span>
                     </a>
                 @endif
             @else
-                <a href="{{ route('login') }}"><span>Đăng nhập để xem kênh của bạn</span></a>
+                <a href="{{ route('login') }}">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg><span>Đăng nhập</span>
+                </a>
             @endauth
         </nav>
     </aside>

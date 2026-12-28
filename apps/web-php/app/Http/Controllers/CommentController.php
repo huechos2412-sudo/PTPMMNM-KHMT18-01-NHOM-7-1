@@ -10,6 +10,7 @@ use App\Models\Stream;
 use App\Services\ChatPushService;
 use App\Services\CommentModerationService;
 use App\Services\CommentPreFilterService;
+use App\Support\StreamViewerTracker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -253,6 +254,8 @@ class CommentController extends Controller
             (int) ($moderationComments->max('id') ?? 0),
         );
 
+        $activeViewers = StreamViewerTracker::record($stream, $request);
+
         return response()->json([
             'comments' => $published->map(fn (Comment $comment): array => $this->commentPayload($comment, $stream->owner_id)),
             'comment_updates' => $changedComments
@@ -275,6 +278,7 @@ class CommentController extends Controller
                 $afterModerationLogId,
                 (int) ($moderationLogs->max('id') ?? $afterModerationLogId),
             ),
+            'active_viewers' => $activeViewers,
         ]);
     }
 

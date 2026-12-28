@@ -5,10 +5,15 @@
 @section('content')
     <section class="channel-banner" aria-label="Ảnh bìa kênh"></section>
     <section class="channel-profile">
-        <span class="channel-avatar channel-avatar-large" aria-hidden="true">{{ mb_strtoupper(mb_substr($streamer->name, 0, 1)) }}</span>
+        <span class="channel-avatar channel-avatar-large" aria-hidden="true"
+            style="background-color: {{ \App\Support\AvatarColor::for($streamer->id, $streamer->name) }}">{{ mb_strtoupper(mb_substr($streamer->name, 0, 1)) }}</span>
         <div class="channel-profile-copy">
             <h1>{{ $streamer->name }}</h1>
-            <p>{{ number_format($streamer->subscribers_count) }} người đăng ký · {{ $isLive ? 'Đang trực tiếp' : 'Chưa phát trực tiếp' }}</p>
+            <p>
+                {{ number_format($streamer->subscribers_count) }} người đăng ký
+                · {{ number_format($totalStreamsCount ?? $streams->total()) }} phòng
+                · <span class="{{ $isLive ? 'stat-live-viewers' : '' }}">{{ $isLive ? 'Đang trực tiếp' : 'Chưa phát trực tiếp' }}</span>
+            </p>
         </div>
         <div class="channel-profile-actions">
             @if ($isOwner)
@@ -66,17 +71,25 @@
         <section class="channel-video-grid" aria-label="Video và livestream của kênh">
             @foreach ($streams as $stream)
                 @php
-                    $thumbnail = $stream->thumbnail_path
-                        ? (str_starts_with($stream->thumbnail_path, 'http') ? $stream->thumbnail_path : asset('storage/'.$stream->thumbnail_path))
-                        : asset('images/live-placeholder.svg');
+                    $isLiveStream = $stream->isActuallyLive();
+                    $thumbnail = $stream->thumbnailUrl();
+                    $fallbackThumb = $stream->fallbackThumbnailUrl();
                     $deleted = $stream->trashed();
+                    $viewerCount = (int) ($activeViewersByStream[$stream->id] ?? 0);
+                    $commentsCount = (int) ($stream->published_comments_count ?? 0);
                 @endphp
                 <article class="channel-content-card">
                     @if ($deleted)
-                        <div class="channel-content-thumbnail"><img src="{{ $thumbnail }}" alt="" loading="lazy"></div>
+                        <div class="channel-content-thumbnail"><img src="{{ $thumbnail }}" alt="{{ $stream->title }}" loading="lazy" onerror="this.onerror=null;this.src='{{ $fallbackThumb }}';"></div>
                     @else
                         <a class="channel-content-thumbnail" href="{{ route('streams.show', $stream) }}">
-                            <img src="{{ $thumbnail }}" alt="" loading="lazy">
+                            <img src="{{ $thumbnail }}" alt="{{ $stream->title }}" loading="lazy" onerror="this.onerror=null;this.src='{{ $fallbackThumb }}';">
+                            <span class="thumb-play-overlay" aria-hidden="true">
+                                <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                            </span>
+                            @if ($isLiveStream && $viewerCount > 0)
+                                <span class="youtube-viewers-chip">{{ number_format($viewerCount) }} đang xem</span>
+                            @endif
                         </a>
                     @endif
                     <div class="channel-content-details">
@@ -86,10 +99,17 @@
                             @else
                                 <a href="{{ route('streams.show', $stream) }}"><strong>{{ $stream->title }}</strong></a>
                             @endif
-                            <span class="youtube-badge {{ $stream->is_live ? 'live' : 'offline' }}">
-                                {{ $deleted ? 'ĐÃ XÓA' : ($stream->visibility === 'hidden' ? 'ĐÃ ẨN' : ($stream->status === 'draft' ? 'NHÁP' : ($stream->is_live ? 'TRỰC TIẾP' : 'OFFLINE'))) }}
+                            <span class="youtube-badge {{ $isLiveStream ? 'live' : 'offline' }}">
+                                {{ $stream->statusBadgeText() }}
                             </span>
                         </div>
+                        <p class="channel-content-stats">
+                            @if ($isLiveStream && $viewerCount > 0)
+                                <span class="stat-live-viewers">{{ number_format($viewerCount) }} đang xem</span> ·
+                            @endif
+                            {{ number_format($commentsCount) }} bình luận
+                            @if ($stream->created_at) · {{ $stream->created_at->diffForHumans() }} @endif
+                        </p>
                         <p>{{ $stream->description ?: 'Video của kênh' }}</p>
                         @if ($isOwner || $canManage || $isAdmin)
                             <div class="channel-content-actions">

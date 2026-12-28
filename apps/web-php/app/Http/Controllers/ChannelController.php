@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Stream;
 use App\Models\User;
+use App\Support\StreamViewerTracker;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -44,16 +45,26 @@ class ChannelController extends Controller
         }
 
         $streams = $streamQuery
-            ->orderByDesc('is_live')
+            ->withCount(['comments as published_comments_count' => fn ($comments) => $comments->where('status', 'published')])
+            ->orderByRaw('CASE WHEN status = ? AND is_live = ? THEN 0 ELSE 1 END', ['live', true])
             ->orderByDesc('created_at')
             ->paginate(12)
             ->withQueryString();
 
         $streamer->loadCount('subscribers');
         $isLive = $streamer->streams()
-            ->where('is_live', true)
+            ->actuallyLive()
             ->when(! $canSeeRestricted, fn ($query) => $query->where('visibility', 'public'))
             ->exists();
+        $liveIds = $streams->getCollection()
+            ->filter(fn (Stream $stream): bool => $stream->isActuallyLive())
+            ->pluck('id')
+            ->all();
+        $activeViewersByStream = StreamViewerTracker::countsFor($liveIds);
+        $totalStreamsCount = Stream::query()
+            ->where('owner_id', $streamer->id)
+            ->when(! $canSeeRestricted, fn ($query) => $query->publiclyDiscoverable())
+            ->count();
         $isSubscribed = $viewer
             ? $viewer->subscriptions()->whereKey($streamer->id)->exists()
             : false;
@@ -71,6 +82,8 @@ class ChannelController extends Controller
             'isAdmin',
             'blockedUsers',
             'isLive',
+            'activeViewersByStream',
+            'totalStreamsCount',
         ));
     }
 

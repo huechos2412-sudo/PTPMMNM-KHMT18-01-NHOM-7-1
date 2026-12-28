@@ -11,25 +11,91 @@
     const notificationButton = notificationMenu?.querySelector('.notification-toggle');
     const notificationDropdown = notificationMenu?.querySelector('.notification-dropdown');
 
-    document.querySelector('.sidebar-toggle')?.addEventListener('click', () => {
+    const sidebar = document.querySelector('.yt-sidebar');
+    const sidebarToggle = document.querySelector('.sidebar-toggle');
+    const sidebarBackdrop = document.querySelector('[data-sidebar-backdrop]');
+    const createMenu = document.querySelector('.create-menu');
+    const createButton = createMenu?.querySelector('button.create-button');
+    const createDropdown = createMenu?.querySelector('.create-dropdown');
+
+    const setMobileSidebarOpen = (open) => {
+        if (!sidebar) return;
+        sidebar.classList.toggle('mobile-open', open);
+        body.classList.toggle('sidebar-mobile-open', open);
+        if (sidebarBackdrop) sidebarBackdrop.hidden = !open;
+        sidebarToggle?.setAttribute('aria-expanded', String(open));
+    };
+
+    const syncSidebarAria = () => {
+        if (!sidebarToggle) return;
         if (window.innerWidth <= 760) {
-            document.querySelector('.yt-sidebar')?.classList.toggle('mobile-open');
+            sidebarToggle.setAttribute('aria-expanded', String(sidebar?.classList.contains('mobile-open') || false));
+        } else if (window.innerWidth <= 1366) {
+            sidebarToggle.setAttribute('aria-expanded', String(body.classList.contains('sidebar-expanded')));
+        } else {
+            sidebarToggle.setAttribute('aria-expanded', String(!body.classList.contains('sidebar-mini')));
+        }
+    };
+
+    try {
+        if (localStorage.getItem('liveguard-sidebar-mini') === '1' && window.innerWidth > 1366) {
+            body.classList.add('sidebar-mini');
+        }
+    } catch {
+        // Ignore storage restrictions
+    }
+    syncSidebarAria();
+
+    sidebarToggle?.addEventListener('click', () => {
+        if (window.innerWidth <= 760) {
+            setMobileSidebarOpen(!sidebar?.classList.contains('mobile-open'));
             return;
         }
         if (window.innerWidth <= 1366) {
-            document.body.classList.toggle('sidebar-expanded');
+            body.classList.toggle('sidebar-expanded');
+            syncSidebarAria();
             return;
         }
-        document.body.classList.toggle('sidebar-mini');
+        const isMini = body.classList.toggle('sidebar-mini');
+        try {
+            localStorage.setItem('liveguard-sidebar-mini', isMini ? '1' : '0');
+        } catch {
+            // Ignore storage restrictions
+        }
+        syncSidebarAria();
     });
-    document.querySelector('.create-button')?.addEventListener('click', (event) => {
-        const menu = event.currentTarget.nextElementSibling;
-        if (!menu) return;
-        menu.hidden = !menu.hidden;
-        event.currentTarget.setAttribute('aria-expanded', String(!menu.hidden));
+
+    sidebarBackdrop?.addEventListener('click', () => {
+        setMobileSidebarOpen(false);
+        sidebarToggle?.focus();
+    });
+
+    window.addEventListener('resize', () => {
+        if (window.innerWidth > 760 && sidebar?.classList.contains('mobile-open')) {
+            setMobileSidebarOpen(false);
+        }
+        syncSidebarAria();
+    });
+
+    createButton?.addEventListener('click', () => {
+        if (!createDropdown) return;
+        if (accountDropdown && !accountDropdown.hidden) {
+            accountDropdown.hidden = true;
+            accountButton?.setAttribute('aria-expanded', 'false');
+        }
+        if (notificationDropdown && !notificationDropdown.hidden) {
+            notificationDropdown.hidden = true;
+            notificationButton?.setAttribute('aria-expanded', 'false');
+        }
+        createDropdown.hidden = !createDropdown.hidden;
+        createButton.setAttribute('aria-expanded', String(!createDropdown.hidden));
     });
     accountButton?.addEventListener('click', () => {
         if (!accountDropdown) return;
+        if (createDropdown && !createDropdown.hidden) {
+            createDropdown.hidden = true;
+            createButton?.setAttribute('aria-expanded', 'false');
+        }
         if (notificationDropdown && !notificationDropdown.hidden) {
             notificationDropdown.hidden = true;
             notificationButton?.setAttribute('aria-expanded', 'false');
@@ -39,6 +105,10 @@
     });
     notificationButton?.addEventListener('click', () => {
         if (!notificationDropdown) return;
+        if (createDropdown && !createDropdown.hidden) {
+            createDropdown.hidden = true;
+            createButton?.setAttribute('aria-expanded', 'false');
+        }
         if (accountDropdown && !accountDropdown.hidden) {
             accountDropdown.hidden = true;
             accountButton?.setAttribute('aria-expanded', 'false');
@@ -47,6 +117,10 @@
         notificationButton.setAttribute('aria-expanded', String(!notificationDropdown.hidden));
     });
     document.addEventListener('click', (event) => {
+        if (!createMenu?.contains(event.target) && createDropdown && !createDropdown.hidden) {
+            createDropdown.hidden = true;
+            createButton?.setAttribute('aria-expanded', 'false');
+        }
         if (!accountMenu?.contains(event.target) && accountDropdown && !accountDropdown.hidden) {
             accountDropdown.hidden = true;
             accountButton?.setAttribute('aria-expanded', 'false');
@@ -57,12 +131,23 @@
         }
     });
     document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && accountDropdown && !accountDropdown.hidden) {
+        if (event.key !== 'Escape') return;
+        if (sidebar?.classList.contains('mobile-open')) {
+            setMobileSidebarOpen(false);
+            sidebarToggle?.focus();
+            return;
+        }
+        if (createDropdown && !createDropdown.hidden) {
+            createDropdown.hidden = true;
+            createButton?.setAttribute('aria-expanded', 'false');
+            createButton?.focus();
+        }
+        if (accountDropdown && !accountDropdown.hidden) {
             accountDropdown.hidden = true;
             accountButton?.setAttribute('aria-expanded', 'false');
             accountButton?.focus();
         }
-        if (event.key === 'Escape' && notificationDropdown && !notificationDropdown.hidden) {
+        if (notificationDropdown && !notificationDropdown.hidden) {
             notificationDropdown.hidden = true;
             notificationButton?.setAttribute('aria-expanded', 'false');
             notificationButton?.focus();
@@ -75,15 +160,20 @@
             }
         });
     });
-    document.querySelectorAll('.filter-chip').forEach((chip) => {
+    document.querySelectorAll('[data-auto-submit]').forEach((select) => {
+        select.addEventListener('change', () => {
+            select.closest('form')?.submit();
+        });
+    });
+    document.querySelectorAll('.chip-bar button.filter-chip').forEach((chip) => {
         chip.addEventListener('click', () => {
-            document.querySelectorAll('.filter-chip').forEach((item) => item.classList.remove('active'));
+            document.querySelectorAll('.chip-bar button.filter-chip').forEach((item) => item.classList.remove('active'));
             chip.classList.add('active');
             const filter = chip.dataset.filter;
             document.querySelectorAll('.youtube-stream-card').forEach((card) => {
                 card.hidden = filter !== 'Tất cả'
                     && !(filter === 'Đang trực tiếp' && card.dataset.live === '1')
-                    && !(filter === 'Sắp diễn ra' && card.dataset.live !== '1')
+                    && !(filter === 'Đã kết thúc' && card.dataset.live !== '1')
                     && card.dataset.category !== filter;
             });
         });
@@ -92,6 +182,8 @@
         const preview = form.querySelector('[data-preview]');
         const fileInput = form.querySelector('[name="media_file"]');
         const urlInput = form.querySelector('[name="media_url"]');
+        const thumbInput = form.querySelector('[data-thumbnail-input]');
+        const thumbPreviewImg = form.querySelector('[data-thumbnail-preview] img');
         const replacePreview = (source) => {
             const type = form.querySelector('[name="media_type"]:checked')?.value || 'image';
             const existingStatus = preview.querySelector('.studio-preview-status');
@@ -100,6 +192,18 @@
                 : `<img src="${source}" alt="Xem trước livestream">`;
             if (existingStatus) preview.append(existingStatus);
         };
+        thumbInput?.addEventListener('change', () => {
+            const file = thumbInput.files?.[0];
+            if (!file) return;
+            const objectUrl = URL.createObjectURL(file);
+            if (thumbPreviewImg) {
+                thumbPreviewImg.src = objectUrl;
+            }
+            const hlsVideo = preview?.querySelector('video');
+            if (hlsVideo) {
+                hlsVideo.setAttribute('poster', objectUrl);
+            }
+        });
         fileInput?.addEventListener('change', () => {
             const file = fileInput.files?.[0];
             if (file) replacePreview(URL.createObjectURL(file));

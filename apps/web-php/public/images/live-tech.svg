@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07101d"/>
+      <stop offset="50%" stop-color="#0c1b33"/>
+      <stop offset="100%" stop-color="#060c16"/>
+    </linearGradient>
+    <radialGradient id="gBlue" cx="52%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gSky" cx="80%" cy="22%" r="36%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M 56 0 L 0 0 0 56" fill="none" stroke="#60a5fa" stroke-opacity="0.065" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <rect width="1280" height="720" fill="url(#grid)"/>
+  <rect width="1280" height="720" fill="url(#gBlue)"/>
+  <rect width="1280" height="720" fill="url(#gSky)"/>
+  <g transform="translate(640 356)">
+    <rect x="-220" y="-128" width="440" height="256" rx="18" fill="#0d1729" fill-opacity="0.94" stroke="#3b82f6" stroke-opacity="0.48" stroke-width="3.5"/>
+    <circle cx="-186" cy="-94" r="7" fill="#ef4444"/>
+    <circle cx="-162" cy="-94" r="7" fill="#f59e0b"/>
+    <circle cx="-138" cy="-94" r="7" fill="#22c55e"/>
+    <line x1="-220" y1="-64" x2="220" y2="-64" stroke="#60a5fa" stroke-opacity="0.18" stroke-width="2"/>
+    <path d="M-98 -10 L-138 26 L-98 62" fill="none" stroke="#38bdf8" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M98 -10 L138 26 L98 62" fill="none" stroke="#38bdf8" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="22" y1="-22" x2="-22" y2="74" stroke="#a78bfa" stroke-width="12" stroke-linecap="round"/>
+  </g>
+  <rect x="0" y="714" width="1280" height="6" fill="#3b82f6" fill-opacity="0.7"/>
+</svg>

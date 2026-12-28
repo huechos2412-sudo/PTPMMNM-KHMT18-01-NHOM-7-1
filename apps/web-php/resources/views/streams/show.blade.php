@@ -4,7 +4,8 @@
 
 @section('content')
     @php
-        $isEnded = $stream->status === 'ended' || ! $stream->is_live;
+        $isLiveNow = $stream->isActuallyLive();
+        $isEnded = ! $isLiveNow;
         $liveSourceUrl = $stream->stream_source_url ?: $stream->media_url;
         $liveSourcePath = strtolower(parse_url($liveSourceUrl ?? '', PHP_URL_PATH) ?? '');
         $sourceUrl = (! $isEnded && str_ends_with($liveSourcePath, '.m3u8'))
@@ -32,9 +33,10 @@
             default => 'Video mẫu',
         };
         $hasCustomThumbnail = ! empty($stream->thumbnail_path);
+        $fallbackThumbUrl = $stream->fallbackThumbnailUrl();
         $posterUrl = $hasCustomThumbnail
-            ? asset('storage/'.ltrim($stream->thumbnail_path, '/'))
-            : asset('images/live-placeholder.svg');
+            ? $stream->thumbnailUrl()
+            : $fallbackThumbUrl;
         $videoPosterAttr = $hasCustomThumbnail ? $posterUrl : null;
         $thresholdLevel = \App\Support\ModerationThresholdLevel::fromThreshold((float) $stream->spam_threshold);
         $statusLabels = [
@@ -83,7 +85,8 @@
         <div class="watch-column">
             <section class="watch-player" aria-label="Trình phát livestream">
                 @if ($isImage)
-                    <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
+                    <img class="image-player" src="{{ $displaySource ?: $fallbackThumbUrl }}" alt="{{ $stream->title }}"
+                        onerror="this.onerror=null;this.src='{{ $fallbackThumbUrl }}';">
                 @elseif ($isLiveHls || $hasVodVideo)
                     <div class="yt-player {{ $isLiveHls ? 'is-live-stream' : 'is-vod' }} is-paused is-controls-visible"
                         data-yt-player
@@ -248,12 +251,17 @@
                 <div>
                     <div class="stream-title-row">
                         <h1>{{ $stream->title }}</h1>
-                        <span class="live-pill {{ $stream->is_live ? 'is-live' : '' }}">
-                            {{ $stream->is_live ? 'TRỰC TIẾP' : 'ĐÃ KẾT THÚC' }}
+                        <span class="live-pill {{ $isLiveNow ? 'is-live' : '' }}">
+                            {{ $stream->statusBadgeText(true) }}
                         </span>
+                        @if ($stream->category)
+                            <span class="card-category-pill">{{ $stream->category }}</span>
+                        @endif
                     </div>
                     <div class="channel-line">
-                        <span class="channel-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
+                        <a class="channel-avatar" href="{{ route('channels.show', $stream->owner) }}"
+                            aria-hidden="true"
+                            style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</a>
                         <a class="channel-name-link" href="{{ route('channels.show', $stream->owner) }}"><strong>{{ $stream->owner->name }}</strong></a>
                         <a class="quick-action" href="{{ route('channels.show', $stream->owner) }}">Xem kênh</a>
                         <span class="channel-subscriber-count">{{ number_format($stream->owner->subscribers_count) }} người đăng ký</span>
@@ -274,7 +282,15 @@
                             <a class="channel-subscribe-cta" href="{{ route('login') }}">Đăng nhập để đăng ký</a>
                         @endif
                         <span aria-hidden="true">·</span>
-                        <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : ($isRecordedReplay ? 'Xem lại bản ghi' : 'Phòng đã kết thúc') }}</span>
+                        <span class="viewer-count" data-viewer-count data-is-live="{{ $isLiveNow ? '1' : '0' }}">
+                            @if ($isLiveNow)
+                                {{ ($activeViewersCount ?? 0) > 0 ? number_format($activeViewersCount).' đang xem' : 'Đang phát trực tiếp' }}
+                            @else
+                                {{ $isRecordedReplay ? 'Xem lại bản ghi' : 'Phòng đã kết thúc' }}
+                            @endif
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{{ number_format($publishedCommentsCount ?? $comments->count()) }} bình luận</span>
                         <span aria-hidden="true">·</span>
                         <span>{{ $sourceTypeLabel }}</span>
                     </div>
@@ -300,7 +316,7 @@
                             <a class="button button-quiet" href="{{ route('streams.edit', $stream) }}">Cài đặt phòng</a>
                             @endcan
                             @can('end', $stream)
-                                @if ($stream->is_live)
+                                @if ($isLiveNow)
                                     <form method="POST" action="{{ route('streams.end', $stream) }}" data-confirm-end-stream>
                                         @csrf
                                         @method('PATCH')
@@ -458,7 +474,7 @@
                     <h2>Trò chuyện trực tiếp</h2>
                 </div>
                 <div class="chat-heading-right">
-                    <span class="connection-badge is-live" id="live-connection" data-state="{{ $stream->is_live ? 'connecting' : 'disconnected' }}">
+                    <span class="connection-badge is-live" id="live-connection" data-state="{{ $isLiveNow ? 'connecting' : 'disconnected' }}">
                         <span class="status-dot"></span><span id="live-connection-label">Kết nối</span>
                     </span>
                     @if ($canInspectModeration)

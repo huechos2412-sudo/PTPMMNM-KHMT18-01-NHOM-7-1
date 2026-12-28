@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071412"/>
+      <stop offset="50%" stop-color="#0c2420"/>
+      <stop offset="100%" stop-color="#071012"/>
+    </linearGradient>
+    <radialGradient id="gEmerald" cx="50%" cy="46%" r="45%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gTeal" cx="20%" cy="22%" r="38%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="40" height="40" patternUnits="userSpaceOnUse">
+      <circle cx="20" cy="20" r="1.5" fill="#6ee7b7" fill-opacity="0.1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <rect width="1280" height="720" fill="url(#dots)"/>
+  <rect width="1280" height="720" fill="url(#gEmerald)"/>
+  <rect width="1280" height="720" fill="url(#gTeal)"/>
+  <g transform="translate(640 356)">
+    <path d="M-210 -86 C-120 -116 -45 -100 0 -70 C45 -100 120 -116 210 -86 V96 C120 66 45 82 0 112 C-45 82 -120 66 -210 96 Z" fill="#0d221f" fill-opacity="0.92" stroke="#34d399" stroke-opacity="0.55" stroke-width="4" stroke-linejoin="round"/>
+    <line x1="0" y1="-70" x2="0" y2="112" stroke="#6ee7b7" stroke-opacity="0.55" stroke-width="3"/>
+    <path d="M-160 -32 H-46 M-160 6 H-46 M-160 44 H-76" stroke="#a7f3d0" stroke-opacity="0.38" stroke-width="7" stroke-linecap="round"/>
+    <path d="M46 -32 H160 M46 6 H160 M46 44 H130" stroke="#a7f3d0" stroke-opacity="0.38" stroke-width="7" stroke-linecap="round"/>
+  </g>
+  <rect x="0" y="714" width="1280" height="6" fill="#10b981" fill-opacity="0.7"/>
+</svg>

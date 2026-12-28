@@ -810,6 +810,12 @@ import {
             );
             app.dataset.afterId = String(afterId);
             app.dataset.moderationCursor = String(moderationCursor);
+            const viewerCountEl = document.querySelector('[data-viewer-count]');
+            if (viewerCountEl && viewerCountEl.dataset.isLive === '1' && typeof data.active_viewers === 'number') {
+                viewerCountEl.textContent = data.active_viewers > 0
+                    ? `${data.active_viewers.toLocaleString('vi-VN')} đang xem`
+                    : 'Đang phát trực tiếp';
+            }
             markConnectionHealthy();
             updateVisibleComments();
             updateModerationQueueState();
