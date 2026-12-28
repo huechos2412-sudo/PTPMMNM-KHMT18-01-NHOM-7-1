@@ -15,6 +15,6 @@ class ChannelPolicy
     public function manageBlocks(User $user, User $streamer): bool
     {
         return $user->hasRole('admin')
-            || ($user->hasRole('streamer') && $user->id === $streamer->id);
+            || $user->id === $streamer->id;
     }
 }

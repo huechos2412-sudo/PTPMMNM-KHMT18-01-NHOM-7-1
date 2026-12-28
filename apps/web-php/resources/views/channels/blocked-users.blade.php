@@ -39,6 +39,7 @@
                         <tr>
                             <th>Người dùng</th>
                             <th>Chặn bởi ai</th>
+                            <th>Lý do</th>
                             <th>Thời điểm chặn</th>
                             <th>Thời hạn / Hết hạn</th>
                             <th>Thao tác</th>
@@ -61,10 +62,14 @@
                                         <span class="block-role-badge is-system">Hệ thống / AI</span>
                                     @endif
                                 </td>
+                                <td>{{ $blockedUser->block_reason }}</td>
                                 <td>{{ $blockedUser->created_at?->format('d/m/Y H:i') ?? '—' }}</td>
                                 <td>
                                     @if ($blockedUser->expires_at)
-                                        <span>Hết hạn {{ $blockedUser->expires_at->format('d/m/Y H:i') }}</span>
+                                        <span class="block-duration-badge is-temporary">
+                                            Tạm chặn · Còn ~{{ $blockedUser->remaining_minutes ?? 1 }} phút
+                                        </span>
+                                        <div class="muted">Hết hạn {{ $blockedUser->expires_at->format('H:i d/m') }}</div>
                                     @else
                                         <span class="block-duration-badge is-permanent">Vĩnh viễn</span>
                                     @endif
@@ -73,7 +78,7 @@
                                     <form method="POST" action="{{ route('channels.blocks.destroy', [$streamer, $blockedUser->blocked_user_id]) }}">
                                         @csrf
                                         @method('DELETE')
-                                        <button class="small-button" type="submit">Bỏ chặn</button>
+                                        <button class="small-button" type="submit">Mở chặn</button>
                                     </form>
                                 </td>
                             </tr>

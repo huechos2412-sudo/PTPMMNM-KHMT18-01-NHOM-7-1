@@ -9,6 +9,7 @@ use App\Models\ModerationLog;
 use App\Models\Stream;
 use App\Services\ChatPushService;
 use App\Services\CommentModerationService;
+use App\Services\CommentPreFilterService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -19,10 +20,14 @@ class CommentController extends Controller
         Stream $stream,
         ModerationClientInterface $moderationClient,
         CommentModerationService $commentModeration,
+        CommentPreFilterService $preFilter,
         ChatPushService $chatPush,
     ): JsonResponse {
         if ($stream->isBlockedFor($request->user())) {
-            return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
+            return response()->json([
+                'message' => 'Bạn đã bị chặn khỏi kênh này.',
+                'is_blocked' => true,
+            ], 403);
         }
         abort_unless($stream->isVisibleTo($request->user()), 404);
 
@@ -42,20 +47,32 @@ class CommentController extends Controller
         }
 
         $body = trim($validated['body']);
+        $user = $request->user();
+        $publishImmediately = $user->id === $stream->owner_id
+            || $user->hasRole('admin');
+        $isAsync = (bool) config('services.moderation.async', true);
+        $initialStatus = 'pending_review';
+        $existingIdempotency = Comment::query()->where('idempotency_key', $key)->exists();
+
+        if (! $existingIdempotency && ! $publishImmediately && $isAsync) {
+            $preFilterResult = $preFilter->inspect($stream, $user->id, $body);
+            $initialStatus = $preFilterResult['flagged'] ? 'pending_review' : 'published';
+        }
+
         $comment = Comment::firstOrCreate(
             ['idempotency_key' => $key],
             [
                 'stream_id' => $stream->id,
-                'user_id' => $request->user()->id,
+                'user_id' => $user->id,
                 'body' => $body,
-                'status' => 'pending_review',
+                'status' => $initialStatus,
                 'moderation_source' => 'fallback_pending',
             ],
         );
 
         if (
             $comment->stream_id !== $stream->id
-            || $comment->user_id !== $request->user()->id
+            || $comment->user_id !== $user->id
             || $comment->body !== $body
         ) {
             return response()->json([
@@ -64,13 +81,41 @@ class CommentController extends Controller
         }
 
         $moderationOutcome = null;
+        $syncRepeatOutcome = null;
         if ($comment->wasRecentlyCreated) {
-            $moderationOutcome = $commentModeration->moderate(
-                $comment,
-                $stream,
-                $request->user()->id,
-                $moderationClient,
-            );
+            if ($publishImmediately || ! $isAsync) {
+                $moderationOutcome = $commentModeration->moderate(
+                    $comment,
+                    $stream,
+                    $user->id,
+                    $moderationClient,
+                    $user,
+                );
+            } else {
+                $syncRepeatCount = $preFilterResult['repeat_count'] ?? 0;
+                if ($syncRepeatCount >= 1) {
+                    $syncRepeatOutcome = $commentModeration->enforceRepeatSpamRule(
+                        $comment,
+                        $stream,
+                        $user->id,
+                        $syncRepeatCount,
+                    );
+                    if ($syncRepeatOutcome['blocked']) {
+                        $chatPush->publishUserBlocked(
+                            $stream,
+                            $user->id,
+                            $syncRepeatOutcome['reason'],
+                        );
+                    }
+                }
+                if (! ($syncRepeatOutcome['blocked'] ?? false)) {
+                    ModerateComment::dispatch(
+                        $comment->id,
+                        $stream->id,
+                        $user->id,
+                    );
+                }
+            }
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
@@ -84,33 +129,53 @@ class CommentController extends Controller
         }
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
         $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
-        $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning ?? false;
-        $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked ?? false;
+        $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning
+            ?? $syncRepeatOutcome['warning']
+            ?? false;
+        $repeatSpamBlocked = $moderationOutcome?->repeatSpamBlocked
+            ?? $syncRepeatOutcome['blocked']
+            ?? false;
+        $repeatCount = $moderationOutcome?->repeatCount
+            ?? $syncRepeatOutcome['total_count']
+            ?? 0;
+        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked;
+
+        $awaitingAsyncModeration = $wasRecentlyCreated
+            && ! $publishImmediately
+            && $isAsync
+            && ! $repeatSpamBlocked;
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
             'message' => $repeatSpamBlocked
-                ? 'Bạn đã gửi bình luận giống nhau 3 lần. Bạn đã bị chặn khỏi kênh này.'
+                ? 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Tài khoản tạm bị chặn 10 phút trên kênh này.'
                 : ($autoBlocked
                     ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.'
                     : ($repeatSpamWarning
-                        ? 'Bạn đã gửi bình luận giống nhau 2 lần. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ chặn bạn khỏi kênh.'
+                        ? 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ tạm chặn 10 phút.'
                         : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'))),
             'spam_warning' => $repeatSpamWarning,
-            'repeat_count' => $moderationOutcome?->repeatCount ?? 0,
+            'repeat_count' => $repeatCount,
             'auto_blocked' => $autoBlocked,
             'duplicate' => ! $wasRecentlyCreated,
+            'comment_id' => $comment->id,
             'client_temp_id' => $validated['client_temp_id'] ?? null,
-            'moderation_fallback' => $commentIsVisible && $comment->moderation_source === 'fallback_pending',
+            'moderation_fallback' => $commentIsVisible
+                && ! $awaitingAsyncModeration
+                && $comment->status === 'pending_review'
+                && $comment->moderation_source === 'fallback_pending',
         ], $wasRecentlyCreated ? 201 : 200);
     }
 
     public function poll(Request $request, Stream $stream): JsonResponse
     {
         if ($stream->isBlockedFor($request->user())) {
-            return response()->json(['message' => 'Bạn đã bị chặn khỏi kênh này.'], 403);
+            return response()->json([
+                'message' => 'Bạn đã bị chặn khỏi kênh này.',
+                'is_blocked' => true,
+            ], 403);
         }
         abort_unless($stream->isVisibleTo($request->user()), 404);
 
@@ -182,7 +247,7 @@ class CommentController extends Controller
                 ->values(),
             'removed_ids' => $canInspectModeration
                 ? collect()
-                : $changedComments->where('status', 'hidden')->pluck('id')->values(),
+                : $changedComments->whereIn('status', ['pending_review', 'hidden'])->pluck('id')->values(),
             'deleted_ids' => $deletedIds,
             'next_after_id' => $nextAfterId,
             'next_moderation_log_id' => max(

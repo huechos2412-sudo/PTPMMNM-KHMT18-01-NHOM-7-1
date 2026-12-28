@@ -46,6 +46,12 @@ class AdminStatisticsController extends Controller
                 ->orderByDesc('id')
                 ->limit(20)
                 ->get(),
+            'userReports' => ModerationLog::query()
+                ->with(['comment:id,stream_id,body,user_id', 'comment.stream:id,title', 'comment.user:id,name', 'actor:id,name'])
+                ->where('action', 'user_report')
+                ->orderByDesc('id')
+                ->limit(30)
+                ->get(),
         ]);
     }
 }

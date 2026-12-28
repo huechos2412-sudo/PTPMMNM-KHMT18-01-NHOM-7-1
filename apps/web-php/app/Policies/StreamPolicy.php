@@ -9,7 +9,7 @@ class StreamPolicy
 {
     public function create(User $user): bool
     {
-        return $user->hasRole('streamer');
+        return true;
     }
 
     public function update(User $user, Stream $stream): bool

@@ -45,3 +45,19 @@ export function getPollingDelay(pushConnected, pageHidden) {
 export function shouldShowPollingWarning(consecutiveFailures) {
     return Math.max(0, Number(consecutiveFailures) || 0) >= 2;
 }
+
+export function getAvatarColor(authorId, authorName = '') {
+    const id = Number(authorId);
+    if (Number.isSafeInteger(id) && id > 0) {
+        const hue = ((id * 137) + 41) % 360;
+        return `hsl(${hue} 42% 38%)`;
+    }
+
+    const seed = String(authorName || '').trim();
+    let hash = 0;
+    for (const character of seed) {
+        hash = ((hash * 31) + character.codePointAt(0)) & 0x7fffffff;
+    }
+
+    return `hsl(${hash % 360} 42% 38%)`;
+}

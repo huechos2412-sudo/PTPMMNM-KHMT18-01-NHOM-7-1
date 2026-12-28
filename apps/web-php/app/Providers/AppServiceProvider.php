@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\ModerationClientInterface;
 use App\Models\Comment;
+use App\Models\ModerationLog;
 use App\Models\Stream;
 use App\Models\User;
 use App\Policies\ChannelPolicy;
@@ -110,10 +111,27 @@ class AppServiceProvider extends ServiceProvider
                     ->get()
                 : collect();
             $view->with('sidebarChannels', $sidebarChannels);
-            $activeStreamerStream = $user?->hasRole('streamer')
+            $activeStreamerStream = $user && ! $user->hasRole('admin')
                 ? $user->streams()->whereIn('status', ['draft', 'live'])->first()
                 : null;
             $view->with('activeStreamerStream', $activeStreamerStream);
+
+            if ($user?->hasRole('admin')) {
+                $adminReportCount = ModerationLog::query()
+                    ->where('action', 'user_report')
+                    ->count();
+                $adminReports = ModerationLog::query()
+                    ->with(['actor:id,name', 'comment:id,stream_id,body', 'comment.stream:id,title'])
+                    ->where('action', 'user_report')
+                    ->orderByDesc('id')
+                    ->limit(8)
+                    ->get();
+            } else {
+                $adminReportCount = 0;
+                $adminReports = collect();
+            }
+            $view->with('adminReportCount', $adminReportCount);
+            $view->with('adminReports', $adminReports);
         });
     }
 }

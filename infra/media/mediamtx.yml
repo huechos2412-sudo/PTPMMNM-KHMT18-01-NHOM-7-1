@@ -31,8 +31,14 @@ hlsAllowOrigins:
   - "http://127.0.0.1:8000"
 
 # Allow both direct (stream-5) and OBS app/key (live/stream-5) paths
-# runOnUnavailable expects WorkingDirectory = infra/media (configured by start-demo.ps1 -WithMedia)
+# Record live sessions to fMP4 directly playable in browsers without ffmpeg remux.
+# Hooks expect WorkingDirectory = infra/media (configured by start-demo.ps1 -WithMedia).
 paths:
   "~^(live|stream-[0-9]+|live/stream-[0-9]+)$":
     source: publisher
+    record: yes
+    recordFormat: fmp4
+    recordPath: ../../apps/web-php/storage/app/public/recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+    recordSegmentDuration: 4h
+    runOnRecordSegmentComplete: powershell.exe -NoProfile -ExecutionPolicy Bypass -File ..\..\scripts\on-record-complete.ps1
     runOnUnavailable: powershell.exe -NoProfile -ExecutionPolicy Bypass -File ..\..\scripts\on-media-not-ready.ps1

@@ -7,6 +7,9 @@
     const accountMenu = document.querySelector('.account-menu');
     const accountButton = accountMenu?.querySelector('.account-toggle');
     const accountDropdown = accountMenu?.querySelector('.account-dropdown');
+    const notificationMenu = document.querySelector('.notification-menu');
+    const notificationButton = notificationMenu?.querySelector('.notification-toggle');
+    const notificationDropdown = notificationMenu?.querySelector('.notification-dropdown');
 
     document.querySelector('.sidebar-toggle')?.addEventListener('click', () => {
         if (window.innerWidth <= 760) {
@@ -27,13 +30,30 @@
     });
     accountButton?.addEventListener('click', () => {
         if (!accountDropdown) return;
+        if (notificationDropdown && !notificationDropdown.hidden) {
+            notificationDropdown.hidden = true;
+            notificationButton?.setAttribute('aria-expanded', 'false');
+        }
         accountDropdown.hidden = !accountDropdown.hidden;
         accountButton.setAttribute('aria-expanded', String(!accountDropdown.hidden));
+    });
+    notificationButton?.addEventListener('click', () => {
+        if (!notificationDropdown) return;
+        if (accountDropdown && !accountDropdown.hidden) {
+            accountDropdown.hidden = true;
+            accountButton?.setAttribute('aria-expanded', 'false');
+        }
+        notificationDropdown.hidden = !notificationDropdown.hidden;
+        notificationButton.setAttribute('aria-expanded', String(!notificationDropdown.hidden));
     });
     document.addEventListener('click', (event) => {
         if (!accountMenu?.contains(event.target) && accountDropdown && !accountDropdown.hidden) {
             accountDropdown.hidden = true;
             accountButton?.setAttribute('aria-expanded', 'false');
+        }
+        if (!notificationMenu?.contains(event.target) && notificationDropdown && !notificationDropdown.hidden) {
+            notificationDropdown.hidden = true;
+            notificationButton?.setAttribute('aria-expanded', 'false');
         }
     });
     document.addEventListener('keydown', (event) => {
@@ -41,6 +61,11 @@
             accountDropdown.hidden = true;
             accountButton?.setAttribute('aria-expanded', 'false');
             accountButton?.focus();
+        }
+        if (event.key === 'Escape' && notificationDropdown && !notificationDropdown.hidden) {
+            notificationDropdown.hidden = true;
+            notificationButton?.setAttribute('aria-expanded', 'false');
+            notificationButton?.focus();
         }
     });
     document.querySelectorAll('[data-confirm-end-stream]').forEach((form) => {

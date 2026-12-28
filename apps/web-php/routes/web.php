@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\ChannelBlockController;
 use App\Http\Controllers\ChannelController;
 use App\Http\Controllers\CommentController;
+use App\Http\Controllers\CommentReportController;
 use App\Http\Controllers\ModerationController;
 use App\Http\Controllers\ModerationHealthController;
 use App\Http\Controllers\ModerationHistoryController;
@@ -73,6 +74,7 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/moderation/comments/{comment}/history', [ModerationHistoryController::class, 'show'])
         ->name('moderation.comments.history');
     Route::get('/admin/statistics', [AdminStatisticsController::class, 'index'])->name('admin.statistics');
+    Route::get('/admin/reports', [CommentReportController::class, 'index'])->name('admin.reports.index');
     Route::get('/admin/blocked-users', [ChannelBlockController::class, 'adminIndex'])->name('admin.blocks.index');
     Route::delete('/admin/blocked-users/{block}', [ChannelBlockController::class, 'adminDestroy'])
         ->whereNumber('block')
@@ -80,6 +82,9 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/streams/{stream}/comments', [CommentController::class, 'store'])
         ->middleware('throttle:comment-write')
         ->name('streams.comments.store');
+    Route::post('/streams/{stream}/comments/{comment}/report', [CommentReportController::class, 'store'])
+        ->middleware('throttle:15,1')
+        ->name('streams.comments.report');
     Route::get('/my/streams/create', [StreamController::class, 'create'])->name('streams.create');
     Route::post('/my/streams', [StreamController::class, 'store'])->name('streams.store');
     Route::get('/my/streams/{stream}/edit', [StreamController::class, 'edit'])->name('streams.edit');

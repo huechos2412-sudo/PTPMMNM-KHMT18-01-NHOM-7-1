@@ -4,10 +4,33 @@
 
 @section('content')
     @php
-        $sourceUrl = $stream->media_url ?: $stream->stream_source_url;
+        $isEnded = $stream->status === 'ended' || ! $stream->is_live;
+        $liveSourceUrl = $stream->stream_source_url ?: $stream->media_url;
+        $liveSourcePath = strtolower(parse_url($liveSourceUrl ?? '', PHP_URL_PATH) ?? '');
+        $sourceUrl = (! $isEnded && str_ends_with($liveSourcePath, '.m3u8'))
+            ? $liveSourceUrl
+            : ($stream->media_url ?: $stream->stream_source_url);
+        $sourcePath = parse_url($sourceUrl ?? '', PHP_URL_PATH) ?? '';
         $isImage = ($stream->media_type ?? 'video') === 'image';
-        $isHls = ! $isImage && str_ends_with(strtolower(parse_url($sourceUrl, PHP_URL_PATH) ?? ''), '.m3u8');
+        $isHls = ! $isImage && $sourceUrl !== '' && str_ends_with(strtolower($sourcePath), '.m3u8');
+        $isLiveHls = $isHls && ! $isEnded;
         $displaySource = str_starts_with($sourceUrl ?? '', '/') ? asset(ltrim($sourceUrl, '/')) : $sourceUrl;
+        $isLocalStorageRecording = str_starts_with($sourcePath, '/storage/recordings/')
+            && ! str_contains($sourcePath, '..');
+        $recordingDiskPath = $isLocalStorageRecording
+            ? storage_path('app/public/'.ltrim(substr($sourcePath, strlen('/storage/')), '/'))
+            : null;
+        $recordingExists = ! $isLocalStorageRecording
+            || ($recordingDiskPath !== null && is_file($recordingDiskPath) && filesize($recordingDiskPath) > 0);
+        $hasVodVideo = ! $isImage && ! empty($sourceUrl) && ! $isHls && $recordingExists;
+        $isRecordedReplay = $isEnded && $hasVodVideo && $isLocalStorageRecording;
+        $sourceTypeLabel = match (true) {
+            $isLiveHls => 'HLS',
+            $isRecordedReplay => 'Bản ghi (MP4)',
+            $isEnded && ! $hasVodVideo && ! $isImage => 'Không có bản ghi',
+            $isImage => 'Ảnh',
+            default => 'Video mẫu',
+        };
         $posterUrl = $stream->thumbnail_path
             ? asset('storage/'.ltrim($stream->thumbnail_path, '/'))
             : asset('images/live-placeholder.svg');
@@ -22,6 +45,7 @@
         $commentsJsVersion = file_exists($commentsJsPath) ? filemtime($commentsJsPath) : null;
         $chatEngagementJsVersion = file_exists($chatEngagementJsPath) ? filemtime($chatEngagementJsPath) : null;
         $viewer = auth()->user();
+        $canBlockUsers = $viewer?->can('manageBlocks', $stream->owner) ?? false;
         $showSubscriberNotice = ! $viewer
             || (! $viewer->hasRole('admin')
                 && $viewer->id !== $stream->owner_id
@@ -37,8 +61,12 @@
         data-can-moderate="{{ $canModerate ? 'true' : 'false' }}"
         data-can-manage-comments="{{ $canManageComments ? 'true' : 'false' }}"
         data-can-inspect="{{ $canInspectModeration ? 'true' : 'false' }}"
+        data-can-block-users="{{ $canBlockUsers ? 'true' : 'false' }}"
         data-current-user-id="{{ auth()->id() }}"
-        data-block-users-url="{{ auth()->user()?->hasRole('streamer') && auth()->id() === $stream->owner_id ? route('channels.blocks.index', $stream->owner) : '' }}"
+        data-current-user-name="{{ auth()->user()?->name }}"
+        data-block-users-url="{{ $canBlockUsers ? route('channels.blocks.index', $stream->owner) : '' }}"
+        data-block-store-url="{{ $canBlockUsers ? route('channels.blocks.store', $stream->owner) : '' }}"
+        data-report-base="{{ url('/streams/'.$stream->id.'/comments') }}"
         data-streamer-id="{{ $stream->owner_id }}"
         data-stream-id="{{ $stream->id }}"
         data-moderation-base="{{ url('/moderation/comments') }}"
@@ -49,21 +77,22 @@
             <section class="watch-player" aria-label="Trình phát livestream">
                 @if ($isImage)
                     <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
-                @else
+                @elseif ($isLiveHls)
                     <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}"
-                        @if ($isHls)
-                            data-hls-url="{{ $sourceUrl }}"
-                            data-stream-live="{{ $stream->is_live ? '1' : '0' }}"
-                            data-fallback-url="{{ $posterUrl }}"
-                        @endif>
-                        @unless ($isHls)
-                            <source src="{{ $displaySource }}" type="video/mp4">
-                        @endunless
+                        data-hls-url="{{ $sourceUrl }}"
+                        data-stream-live="1"
+                        data-fallback-url="{{ $posterUrl }}">
                         Trình phát không hỗ trợ video.
                     </video>
-                @endif
-                @if ($isHls)
                     <p class="player-status" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
+                @elseif ($hasVodVideo)
+                    <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}">
+                        <source src="{{ $displaySource }}" type="video/mp4">
+                        Trình phát không hỗ trợ video.
+                    </video>
+                @else
+                    <img class="image-player" src="{{ $posterUrl }}" alt="{{ $stream->title }}">
+                    <p class="player-status" role="status" aria-live="polite">Phiên live đã kết thúc (không có bản ghi xem lại)</p>
                 @endif
             </section>
 
@@ -78,6 +107,7 @@
                     <div class="channel-line">
                         <span class="channel-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
                         <a class="channel-name-link" href="{{ route('channels.show', $stream->owner) }}"><strong>{{ $stream->owner->name }}</strong></a>
+                        <a class="quick-action" href="{{ route('channels.show', $stream->owner) }}">Xem kênh</a>
                         <span class="channel-subscriber-count">{{ number_format($stream->owner->subscribers_count) }} người đăng ký</span>
                         @if ($canSubscribe)
                             @if ($isSubscribed)
@@ -96,13 +126,13 @@
                             <a class="channel-subscribe-cta" href="{{ route('login') }}">Đăng nhập để đăng ký</a>
                         @endif
                         <span aria-hidden="true">·</span>
-                        <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : 'Phòng đã kết thúc' }}</span>
+                        <span class="viewer-count">{{ $stream->is_live ? 'Đang phát trực tiếp' : ($isRecordedReplay ? 'Xem lại bản ghi' : 'Phòng đã kết thúc') }}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{{ $isHls ? 'HLS' : 'Video mẫu' }}</span>
+                        <span>{{ $sourceTypeLabel }}</span>
                     </div>
                     @if ($stream->status === 'ended')
                         <div class="ended-session-notice" role="status">
-                            <strong>Phiên live đã kết thúc.</strong>
+                            <strong>{{ $isRecordedReplay ? 'Phiên live đã kết thúc — đang xem lại bản ghi video.' : ($hasVodVideo ? 'Phiên live đã kết thúc.' : 'Phiên live đã kết thúc (không có bản ghi xem lại).') }}</strong>
                             @can('create', \App\Models\Stream::class)
                                 <a class="button" href="{{ route('streams.create') }}">Tạo phiên live mới</a>
                             @endcan
@@ -196,7 +226,7 @@
 
             <section class="watch-tab-panel overview-card" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" data-panel="overview">
                 <p>{{ $stream->description ?: 'Chào mừng bạn đến với buổi livestream.' }}</p>
-                <p>Nguồn phát: {{ $isHls ? 'HLS' : 'MP4' }} · Bình luận tự cập nhật gần như tức thì.</p>
+                <p>Nguồn phát: {{ $sourceTypeLabel }} · Bình luận tự cập nhật gần như tức thì.</p>
             </section>
 
             @if ($canInspectModeration)
@@ -309,12 +339,23 @@
                             : ($comment->user?->hasRole('moderator')
                                 ? 'Moderator'
                                 : ($comment->user?->id === $stream->owner_id ? 'Chủ kênh' : null));
+                        $authorCanBeBlocked = $canBlockUsers
+                            && $comment->user
+                            && $comment->user->id !== $stream->owner_id
+                            && $comment->user->id !== auth()->id()
+                            && ! $comment->user->hasRole('admin');
                     @endphp
                     <article class="comment {{ $comment->status === 'pending_review' ? 'pending-comment' : '' }}"
                         data-comment-id="{{ $comment->id }}" data-status="{{ $comment->status }}">
                         <div class="comment-head">
-                            <span class="comment-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($commentAuthor, 0, 1)) }}</span>
-                            <strong class="comment-author">{{ $commentAuthor }}</strong>
+                            <span class="comment-avatar" aria-hidden="true" style="background-color: {{ \App\Support\AvatarColor::for($comment->user_id, $commentAuthor) }}">{{ mb_strtoupper(mb_substr($commentAuthor, 0, 1)) }}</span>
+                            @if ($authorCanBeBlocked)
+                                <button class="comment-author comment-author-button" type="button"
+                                    data-open-comment-menu
+                                    title="Mở thao tác cho {{ $commentAuthor }}">{{ $commentAuthor }}</button>
+                            @else
+                                <strong class="comment-author">{{ $commentAuthor }}</strong>
+                            @endif
                             @if ($authorBadge)
                                 <span class="author-badge">{{ $authorBadge }}</span>
                             @endif
@@ -371,7 +412,7 @@
                 <form id="comment-form" class="comment-form">
                     @csrf
                     <div class="comment-compose">
-                        <span class="comment-avatar compose-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
+                        <span class="comment-avatar compose-avatar" aria-hidden="true" style="background-color: {{ \App\Support\AvatarColor::for(auth()->id(), auth()->user()->name) }}">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
                         <div class="comment-compose-fields">
                             <label class="sr-only" for="comment-body">Nội dung bình luận</label>
                             <div class="comment-input-row">
@@ -450,6 +491,22 @@
 @endsection
 
 @push('overlays')
+    @auth
+        <dialog class="comment-report-dialog" id="comment-report-dialog" aria-labelledby="comment-report-title">
+            <h2 id="comment-report-title">Báo vi phạm bình luận</h2>
+            <p class="muted" id="comment-report-preview"></p>
+            <form id="comment-report-form">
+                <label class="field" for="comment-report-reason">
+                    <span>Lý do (không bắt buộc)</span>
+                    <textarea class="comment-report-textarea" id="comment-report-reason" name="reason" rows="3" maxlength="300" placeholder="Ví dụ: xúc phạm, spam, lừa đảo..."></textarea>
+                </label>
+                <div class="comment-report-dialog-actions">
+                    <button class="comment-menu-item" type="button" data-report-cancel>Hủy</button>
+                    <button class="danger-button" type="submit" data-report-submit>Gửi báo cáo</button>
+                </div>
+            </form>
+        </dialog>
+    @endauth
     @if ($canManageComments)
         <dialog class="comment-delete-dialog" id="comment-delete-dialog" aria-labelledby="comment-delete-title">
             <h2 id="comment-delete-title">Xóa bình luận?</h2>

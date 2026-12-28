@@ -157,7 +157,7 @@ class StreamController extends Controller
     public function create(Request $request): View
     {
         $this->authorize('create', Stream::class);
-        $activeStream = $request->user()->hasRole('streamer')
+        $activeStream = ! $request->user()->hasRole('admin')
             ? $request->user()->streams()->whereIn('status', ['draft', 'live'])->first()
             : null;
 
@@ -175,7 +175,7 @@ class StreamController extends Controller
         }
 
         try {
-            if ($request->user()->hasRole('streamer')) {
+            if (! $request->user()->hasRole('admin')) {
                 $created = $this->createForOwner($request->user(), $request);
                 if (! $created['created']) {
                     return $this->activeStreamRedirect($created['stream']);
@@ -233,7 +233,7 @@ class StreamController extends Controller
         if ($request->has('go_live')) {
             $request->merge(['is_live' => '1']);
         }
-        if ($request->user()->hasRole('streamer')) {
+        if (! $request->user()->hasRole('admin')) {
             $existing = $this->updateForOwner($request->user(), $stream, $request);
             if ($existing instanceof Stream) {
                 return $this->activeStreamRedirect($existing);

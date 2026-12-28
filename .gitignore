@@ -6,3 +6,4 @@ __pycache__/
 *.py[cod]
 infra/media/mediamtx.exe
 infra/media/*.zip
+apps/web-php/storage/app/public/recordings/

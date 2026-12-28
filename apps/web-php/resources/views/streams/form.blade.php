@@ -49,7 +49,7 @@
         <div class="studio-preview-column">
             <div class="studio-preview" data-preview>
                 @if ($previewHlsUrl)
-                    <video class="studio-hls-preview" muted autoplay loop playsinline controls preload="metadata"
+                    <video class="studio-hls-preview" muted autoplay playsinline controls preload="metadata"
                         poster="{{ $previewPosterUrl }}"
                         data-hls-url="{{ $previewHlsUrl }}"
                         data-hls-preview="1"
