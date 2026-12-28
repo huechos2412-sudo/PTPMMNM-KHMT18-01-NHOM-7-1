@@ -242,6 +242,7 @@ class LocalModerationTests(TestCase):
             "ngu",
             "n.g.u",
             "n g u",
+            "đốt",
             "đồ khốn",
             "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
             "bố mày phải hối hận vì nuôi ra thằng như mày",
@@ -272,6 +273,8 @@ class LocalModerationTests(TestCase):
             "mẹ bạn chắc phải vô cùng thất vọng khi sinh ra bạn",
             "ngu",
             "n.g.u",
+            "đốt",
+            "Minh Hưng đốt",
             "đồ khốn",
             "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
             "live làm đéo gì",
@@ -318,30 +321,38 @@ class LocalModerationTests(TestCase):
                 self.assertEqual(result.label, "normal")
 
     def test_ambiguous_live_chat_attack_uses_streamer_context(self):
-        payload = ModerateRequest(
-            comment_id=1,
-            stream_id=1,
-            streamer_name="Streamer A",
-            text="Nói chuyện kiểu đó đúng là hết cứu",
+        examples = (
+            "Nói chuyện kiểu đó đúng là hết cứu",
+            "Bỏ nghề đi, đừng lên sóng nữa",
+            "Cách nói chuyện của bạn thật nhục",
+            "Streamer này chẳng có gì hay",
         )
+        for index, text in enumerate(examples, start=1):
+            with self.subTest(text=text):
+                payload = ModerateRequest(
+                    comment_id=index,
+                    stream_id=1,
+                    streamer_name="Streamer A",
+                    text=text,
+                )
 
-        with patch(
-            "main.analyze_with_local_model",
-            return_value=LocalModelResult(
-                spam_score=0.05,
-                targeted_abuse_score=0.95,
-                reason="Công kích người đang livestream.",
-            ),
-        ) as analyze:
-            result = moderate(payload, x_simulate_error=None)
+                with patch(
+                    "main.analyze_with_local_model",
+                    return_value=LocalModelResult(
+                        spam_score=0.05,
+                        targeted_abuse_score=0.95,
+                        reason="Công kích người đang livestream.",
+                    ),
+                ) as analyze:
+                    result = moderate(payload, x_simulate_error=None)
 
-        analyze.assert_called_once_with(payload.text, payload.streamer_name)
-        self.assertEqual(result.spam_score, 0.95)
-        self.assertEqual(result.label, "spam")
-        self.assertEqual(
-            set(result.model_dump()),
-            {"spam_score", "label", "reason"},
-        )
+                analyze.assert_called_once_with(payload.text, payload.streamer_name)
+                self.assertEqual(result.spam_score, 0.95)
+                self.assertEqual(result.label, "spam")
+                self.assertEqual(
+                    set(result.model_dump()),
+                    {"spam_score", "label", "reason"},
+                )
 
     def test_constructive_comment_remains_normal_with_streamer_context(self):
         payload = ModerateRequest(

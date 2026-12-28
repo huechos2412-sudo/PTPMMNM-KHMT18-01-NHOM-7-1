@@ -89,9 +89,7 @@
                         @endunless
                         Trình phát không hỗ trợ video.
                     </video>
-                @endif
-                @if ($isHls)
-                    <p class="player-status" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
+                    <p class="player-status is-connecting" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
                 @elseif ($hasVodVideo)
                     <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}">
                         <source src="{{ $displaySource }}" type="video/mp4">
@@ -99,7 +97,7 @@
                     </video>
                 @else
                     <img class="image-player" src="{{ $posterUrl }}" alt="{{ $stream->title }}">
-                    <p class="player-status" role="status" aria-live="polite">Phiên live đã kết thúc (không có bản ghi xem lại)</p>
+                    <p class="player-status is-ended" role="status" aria-live="polite">Phiên live đã kết thúc (không có bản ghi xem lại)</p>
                 @endif
             </section>
 
