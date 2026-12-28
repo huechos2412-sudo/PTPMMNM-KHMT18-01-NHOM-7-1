@@ -1,10 +1,13 @@
 @php
+    $canReportComment = auth()->check()
+        && $comment->user_id !== auth()->id();
     $canBlockCommentAuthor = $comment->user
         && $comment->user->id !== $stream->owner_id
+        && $comment->user->id !== auth()->id()
         && ! $comment->user->hasRole('admin')
-        && auth()->user()?->hasRole('streamer')
-        && auth()->id() === $stream->owner_id;
-    $hasActionMenu = $canInspectModeration
+        && (auth()->user()?->can('manageBlocks', $stream->owner) ?? false);
+    $hasActionMenu = $canReportComment
+        || $canInspectModeration
         || $canManageComments
         || ($canModerate && in_array($comment->status, ['pending_review', 'hidden'], true))
         || $canBlockCommentAuthor;
@@ -19,6 +22,34 @@
     </button>
     <div class="comment-action-menu" id="comment-menu-{{ $context }}-{{ $comment->id }}" role="menu"
         aria-labelledby="comment-menu-trigger-{{ $context }}-{{ $comment->id }}" hidden>
+        @if ($canReportComment)
+            <button class="comment-menu-item" type="button" role="menuitem"
+                data-report-comment-id="{{ $comment->id }}"
+                data-report-url="{{ route('streams.comments.report', [$stream, $comment]) }}"
+                data-report-preview="{{ \Illuminate\Support\Str::limit($comment->body, 120) }}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 22V4a1 1 0 0 1 1-1h11l-1.5 4.5L16 12H4"/>
+                </svg>
+                Báo vi phạm
+            </button>
+        @endif
+
+        @if ($canBlockCommentAuthor)
+            <button class="comment-menu-item is-danger" type="button" role="menuitem"
+                data-block-user-id="{{ $comment->user->id }}"
+                data-block-user-name="{{ $comment->user->name }}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="m6.5 6.5 11 11"/>
+                </svg>
+                Chặn người dùng này trên kênh
+            </button>
+        @endif
+
+        @if (($canReportComment || $canBlockCommentAuthor) && ($canInspectModeration || $canManageComments || ($canModerate && in_array($comment->status, ['pending_review', 'hidden'], true))))
+            <hr role="separator">
+        @endif
+
         @if ($canInspectModeration)
             <button class="comment-menu-item" type="button" role="menuitem"
                 data-history-url="{{ route('moderation.comments.history', ['comment' => $comment, 'stream_id' => $stream->id]) }}">
@@ -53,12 +84,6 @@
                 @method('PATCH')
                 <button class="comment-menu-item" type="submit" role="menuitem">Ẩn bình luận</button>
             </form>
-        @endif
-
-        @if ($canBlockCommentAuthor)
-            <a class="comment-menu-item" href="{{ route('channels.blocks.index', $stream->owner) }}#block-user-form" role="menuitem">
-                Chặn người dùng…
-            </a>
         @endif
 
         @if ($canManageComments)

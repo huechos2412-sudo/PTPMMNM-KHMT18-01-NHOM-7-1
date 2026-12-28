@@ -16,6 +16,7 @@
                             <th>Người bị chặn</th>
                             <th>Kênh</th>
                             <th>Chặn bởi ai</th>
+                            <th>Lý do</th>
                             <th>Thời điểm chặn</th>
                             <th>Thời hạn / Hết hạn</th>
                             <th>Thao tác</th>
@@ -41,10 +42,14 @@
                                         <span class="block-role-badge is-system">Hệ thống / AI</span>
                                     @endif
                                 </td>
+                                <td>{{ $block->block_reason }}</td>
                                 <td>{{ $block->created_at?->format('d/m/Y H:i') ?? '—' }}</td>
                                 <td>
                                     @if ($block->expires_at)
-                                        <span>Hết hạn {{ $block->expires_at->format('d/m/Y H:i') }}</span>
+                                        <span class="block-duration-badge is-temporary">
+                                            Tạm chặn · Còn ~{{ $block->remaining_minutes ?? 1 }} phút
+                                        </span>
+                                        <div class="muted">Hết hạn {{ $block->expires_at->format('H:i d/m') }}</div>
                                     @else
                                         <span class="block-duration-badge is-permanent">Vĩnh viễn</span>
                                     @endif

@@ -14,8 +14,6 @@ class ChannelController extends Controller
 {
     public function show(Request $request, User $streamer): View|Response
     {
-        abort_unless($streamer->hasRole('streamer'), 404);
-
         $viewer = $request->user();
         $isAdmin = $viewer?->hasRole('admin') ?? false;
         $isOwner = $viewer?->id === $streamer->id;
@@ -24,7 +22,7 @@ class ChannelController extends Controller
         }
 
         $canManage = $isOwner && ($viewer?->hasRole('streamer') ?? false);
-        $canSeeRestricted = $isAdmin || $canManage;
+        $canSeeRestricted = $isAdmin || $isOwner;
         $tab = $request->query('tab', 'home');
         if (! in_array($tab, ['home', 'live', 'videos', 'about'], true)) {
             $tab = 'home';
@@ -78,7 +76,6 @@ class ChannelController extends Controller
 
     public function subscribe(Request $request, User $streamer): RedirectResponse
     {
-        abort_unless($streamer->hasRole('streamer'), 404);
         $this->authorize('subscribe', $streamer);
 
         DB::table('channel_subscriptions')->insertOrIgnore([
@@ -93,7 +90,6 @@ class ChannelController extends Controller
 
     public function unsubscribe(Request $request, User $streamer): RedirectResponse
     {
-        abort_unless($streamer->hasRole('streamer'), 404);
         $this->authorize('subscribe', $streamer);
 
         $request->user()->subscriptions()->detach($streamer->id);

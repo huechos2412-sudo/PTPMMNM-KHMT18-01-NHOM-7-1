@@ -187,11 +187,90 @@ class CorePlatformTest extends TestCase
             ->assertSee('Rất cao');
     }
 
-    public function test_viewer_cannot_open_stream_creation_form(): void
+    public function test_viewer_can_create_and_manage_own_stream_but_cannot_modify_others(): void
     {
-        $this->actingAs(User::factory()->create(['role' => 'viewer']))
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $otherStreamer = User::factory()->create(['role' => 'streamer']);
+        $otherStream = $this->stream($otherStreamer);
+
+        // Viewer sees the creation form and can save a draft room.
+        $this->actingAs($viewer)
             ->get(route('streams.create'))
+            ->assertOk()
+            ->assertSee('Tạo & chuẩn bị Livestream');
+
+        $this->actingAs($viewer)
+            ->post(route('streams.store'), [
+                'title' => 'Viewer draft room',
+                'description' => 'Prepared by viewer',
+                'media_type' => 'image',
+                'media_url' => '/images/live-placeholder.svg',
+                'save_draft' => '1',
+            ])
+            ->assertRedirect();
+
+        $ownStream = Stream::query()->where('owner_id', $viewer->id)->firstOrFail();
+        $this->assertSame('draft', $ownStream->status);
+        $this->assertFalse($ownStream->is_live);
+
+        // Viewer can edit, go live, update threshold, and end their own stream.
+        $this->actingAs($viewer)
+            ->get(route('streams.edit', $ownStream))
+            ->assertOk();
+
+        $this->actingAs($viewer)
+            ->put(route('streams.update', $ownStream), [
+                'title' => 'Viewer live room',
+                'description' => 'Now live',
+                'media_type' => 'image',
+                'media_url' => '/images/live-placeholder.svg',
+                'go_live' => '1',
+            ])
+            ->assertRedirect(route('streams.show', $ownStream));
+
+        $this->assertSame('live', $ownStream->fresh()->status);
+        $this->assertTrue($ownStream->fresh()->is_live);
+
+        // Header switches to active-room link for non-admin owner.
+        $this->actingAs($viewer)
+            ->get(route('streams.index'))
+            ->assertOk()
+            ->assertSee('Đang phát')
+            ->assertSee(route('streams.show', $ownStream), false);
+
+        // Single active room constraint applies to viewer as well.
+        $this->actingAs($viewer)
+            ->post(route('streams.store'), [
+                'title' => 'Second room should redirect',
+                'save_draft' => '1',
+            ])
+            ->assertRedirect(route('streams.show', $ownStream));
+        $this->assertSame(1, Stream::query()->where('owner_id', $viewer->id)->count());
+
+        $this->actingAs($viewer)
+            ->patchJson(route('streams.threshold.update', $ownStream), ['threshold_level' => 'high'])
+            ->assertOk();
+
+        $this->actingAs($viewer)
+            ->patch(route('streams.end', $ownStream))
+            ->assertRedirect(route('streams.show', $ownStream));
+        $this->assertSame('ended', $ownStream->fresh()->status);
+        $this->assertFalse($ownStream->fresh()->is_live);
+
+        // Viewer still gets 403 when trying to modify or end another user's stream.
+        $this->actingAs($viewer)
+            ->get(route('streams.edit', $otherStream))
             ->assertForbidden();
+        $this->actingAs($viewer)
+            ->put(route('streams.update', $otherStream), ['title' => 'Hijacked'])
+            ->assertForbidden();
+        $this->actingAs($viewer)
+            ->patchJson(route('streams.threshold.update', $otherStream), ['threshold_level' => 'low'])
+            ->assertForbidden();
+        $this->actingAs($viewer)
+            ->patch(route('streams.end', $otherStream))
+            ->assertForbidden();
+        $this->assertTrue($otherStream->fresh()->is_live);
     }
 
     public function test_streamer_cannot_create_second_live_until_current_live_is_ended(): void
@@ -450,7 +529,7 @@ class CorePlatformTest extends TestCase
         ]);
     }
 
-    public function test_viewer_moderation_is_dispatched_async_and_returns_pending_immediately(): void
+    public function test_viewer_moderation_uses_hybrid_prefilter_and_dispatches_async_job(): void
     {
         Queue::fake();
         config(['services.moderation.async' => true]);
@@ -458,21 +537,142 @@ class CorePlatformTest extends TestCase
         $streamer = User::factory()->create(['role' => 'streamer']);
         $viewer = User::factory()->create(['role' => 'viewer']);
         $stream = $this->stream($streamer);
+        $stream->update(['link_policy' => 'review']);
 
+        // Clean comment publishes immediately and still dispatches async AI post-check.
         $this->actingAs($viewer)
-            ->withHeader('Idempotency-Key', 'async-moderation')
+            ->withHeader('Idempotency-Key', 'hybrid-clean-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('moderation_fallback', false);
+
+        $cleanComment = Comment::where('idempotency_key', 'hybrid-clean-1')->firstOrFail();
+        $this->assertSame('published', $cleanComment->status);
+        Queue::assertPushed(ModerateComment::class, fn (ModerateComment $job): bool =>
+            $job->commentId === $cleanComment->id
+            && $job->streamId === $stream->id
+            && $job->authorId === $viewer->id
+        );
+
+        // Normal Vietnamese words similar to profanity roots must not false-positive.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'hybrid-clean-vi')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'cho bạn chọn cách lớn lên'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('moderation_fallback', false);
+
+        // Suspicious spam/link comment is held in pending_review immediately and queued for AI.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'hybrid-flagged-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'free money click here https://spam.example'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('moderation_fallback', false);
+
+        $flaggedComment = Comment::where('idempotency_key', 'hybrid-flagged-1')->firstOrFail();
+        $this->assertSame('pending_review', $flaggedComment->status);
+        Queue::assertPushed(ModerateComment::class, fn (ModerateComment $job): bool =>
+            $job->commentId === $flaggedComment->id
+            && $job->streamId === $stream->id
+            && $job->authorId === $viewer->id
+        );
+
+        // Duplicate comment from same author is also held in pending_review.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'hybrid-repeat-1')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'xin chào'])
             ->assertCreated()
             ->assertJsonPath('comment', null)
             ->assertJsonPath('moderation_fallback', false);
 
-        $comment = Comment::where('idempotency_key', 'async-moderation')->firstOrFail();
-        $this->assertSame('pending_review', $comment->status);
-        Queue::assertPushed(ModerateComment::class, fn (ModerateComment $job): bool =>
-            $job->commentId === $comment->id
-            && $job->streamId === $stream->id
-            && $job->authorId === $viewer->id
+        $this->assertSame('pending_review', Comment::where('idempotency_key', 'hybrid-repeat-1')->firstOrFail()->status);
+    }
+
+    public function test_hybrid_background_moderation_revokes_flagged_comment_and_keeps_published_on_timeout(): void
+    {
+        config([
+            'services.moderation.async' => true,
+            'services.chat_push.internal_url' => 'http://127.0.0.1:8002',
+            'services.chat_push.public_url' => 'http://26.237.45.72:8002',
+            'services.chat_push.secret' => 'test-only-push-secret',
+        ]);
+        Http::fake([
+            'http://127.0.0.1:8002/internal/events' => Http::response(['ok' => true], 200),
+            'http://127.0.0.1:8001/v1/moderate' => Http::sequence()
+                ->push(['spam_score' => 0.85, 'label' => 'spam', 'reason' => 'Indirect harassment detected.'], 200)
+                ->push(['detail' => 'Local AI model timed out.'], 504)
+                ->push(['detail' => 'Local AI model timed out.'], 504),
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $otherViewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        // 1. Clean comment starts published, then background AI flags it -> pending_review + push + removed_ids.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'hybrid-revoke-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Mình nghĩ bạn nên xem lại'])
+            ->assertCreated();
+
+        $revoked = Comment::where('idempotency_key', 'hybrid-revoke-1')->firstOrFail();
+        $this->assertSame('pending_review', $revoked->status);
+        $this->assertSame('ai', $revoked->moderation_source);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $revoked->id,
+            'action' => 'ai_moderate',
+            'old_status' => 'published',
+            'new_status' => 'pending_review',
+        ]);
+
+        Http::assertSent(fn (Request $request): bool =>
+            $request->url() === 'http://127.0.0.1:8002/internal/events'
+            && $request['event'] === 'comment.updated'
+            && $request['comment_id'] === $revoked->id
+            && $request['previous_status'] === 'published'
+            && $request['status'] === 'pending_review'
         );
+
+        $this->actingAs($otherViewer)
+            ->getJson(route('streams.comments.poll', ['stream' => $stream, 'after_id' => $revoked->id, 'after_moderation_log_id' => 0]))
+            ->assertOk()
+            ->assertJsonFragment(['removed_ids' => [$revoked->id]]);
+
+        // 2. Clean comment starts published, AI times out -> stays published + logs fallback_pending.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'hybrid-timeout-clean')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Buổi live hôm nay tuyệt vời'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('moderation_fallback', false);
+
+        $kept = Comment::where('idempotency_key', 'hybrid-timeout-clean')->firstOrFail();
+        $this->assertSame('published', $kept->status);
+        $this->assertSame('fallback_pending', $kept->moderation_source);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $kept->id,
+            'action' => 'fallback_pending',
+            'old_status' => 'published',
+            'new_status' => 'published',
+        ]);
+
+        // 3. Flagged comment starts pending_review, AI times out -> stays pending_review.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'hybrid-timeout-flagged')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'free money click here'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null);
+
+        $held = Comment::where('idempotency_key', 'hybrid-timeout-flagged')->firstOrFail();
+        $this->assertSame('pending_review', $held->status);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $held->id,
+            'action' => 'fallback_pending',
+            'old_status' => 'pending_review',
+            'new_status' => 'pending_review',
+        ]);
     }
 
     public function test_comment_push_publishes_metadata_and_echoes_optimistic_correlation_id(): void
@@ -858,7 +1058,7 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('spam_warning', true)
             ->assertJsonPath('repeat_count', 2)
             ->assertJsonPath('auto_blocked', false)
-            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 2 lần. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ chặn bạn khỏi kênh.');
+            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ tạm chặn 10 phút.');
 
         $this->withHeader('Idempotency-Key', 'repeat-3')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'hello'])
@@ -867,23 +1067,214 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('spam_warning', false)
             ->assertJsonPath('repeat_count', 3)
             ->assertJsonPath('auto_blocked', true)
-            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 3 lần. Bạn đã bị chặn khỏi kênh này.');
+            ->assertJsonPath('message', 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Tài khoản tạm bị chặn 10 phút trên kênh này.');
 
-        $this->assertDatabaseHas('channel_blocks', [
-            'streamer_id' => $streamer->id,
-            'blocked_user_id' => $viewer->id,
-        ]);
+        $block = DB::table('channel_blocks')
+            ->where('streamer_id', $streamer->id)
+            ->where('blocked_user_id', $viewer->id)
+            ->first();
+        $this->assertNotNull($block);
+        $this->assertNotNull($block->expires_at);
+        $expiresUtc = \Carbon\Carbon::parse($block->expires_at, 'UTC');
+        $minutesUntilExpiry = now()->diffInSeconds($expiresUtc, false) / 60;
+        $this->assertGreaterThan(8.5, $minutesUntilExpiry);
+        $this->assertLessThanOrEqual(10.5, $minutesUntilExpiry);
+        $expectedVnExpiry = $expiresUtc->copy()->setTimezone('Asia/Ho_Chi_Minh')->format('H:i d/m');
+
         $this->assertDatabaseHas('moderation_logs', [
             'action' => 'repeat_spam_warning',
-            'new_reason' => 'AI phát hiện bình luận giống nhau được gửi lần thứ 2; cảnh báo lần 1.',
+            'new_reason' => 'Phát hiện gửi lặp chính xác nội dung 2 lần trong 30 giây; cảnh báo lần 1.',
         ]);
         $this->assertDatabaseHas('moderation_logs', [
             'action' => 'auto_block',
-            'new_reason' => 'AI phát hiện bình luận giống nhau được gửi 3 lần; tự động chặn khỏi kênh.',
+            'new_reason' => 'Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tạm chặn 10 phút.',
         ]);
+
+        // Blocked user is rejected while active.
         $this->actingAs($viewer)
             ->getJson(route('streams.comments.poll', $stream))
             ->assertForbidden();
+
+        // Owner & Admin UI show temporary block badge, remaining minutes, +07:00 expiry, and exact reason (never "Vĩnh viễn").
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertSee('Tạm chặn · Còn ~')
+            ->assertSee('Hết hạn '.$expectedVnExpiry)
+            ->assertSee('Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tạm chặn 10 phút.')
+            ->assertDontSee('is-permanent', false);
+
+        $this->actingAs($admin)
+            ->get(route('admin.blocks.index'))
+            ->assertOk()
+            ->assertSee('Tạm chặn · Còn ~')
+            ->assertSee('Hết hạn '.$expectedVnExpiry)
+            ->assertSee('Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tạm chặn 10 phút.')
+            ->assertDontSee('is-permanent', false);
+
+        // Once 10-minute temp block expires, user can poll again and disappears from active block lists.
+        $this->travel(11)->minutes();
+        $this->actingAs($viewer)
+            ->getJson(route('streams.comments.poll', $stream))
+            ->assertOk();
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertDontSee($viewer->email);
+        $this->actingAs($admin)
+            ->get(route('admin.blocks.index'))
+            ->assertOk()
+            ->assertDontSee($viewer->email);
+    }
+
+    public function test_repeat_detection_respects_time_window_user_scope_and_exact_matching(): void
+    {
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => function ($request) {
+                $this->assertSame(0, $request['repeat_count']);
+
+                return Http::response([
+                    'spam_score' => 0.05,
+                    'targeted_abuse_score' => 0.0,
+                    'label' => 'normal',
+                    'reason' => null,
+                ], 200);
+            },
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewerA = User::factory()->create(['role' => 'viewer']);
+        $viewerB = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+        $stream->update(['spam_threshold' => 0.80]);
+
+        // Historical "ngon" comments sent outside the 30s window must not count as active repeats.
+        foreach ([1200, 600, 45] as $index => $secondsAgo) {
+            $old = Comment::create([
+                'stream_id' => $stream->id,
+                'user_id' => $viewerA->id,
+                'body' => 'ngon',
+                'status' => 'published',
+                'moderation_source' => 'ai',
+                'idempotency_key' => 'old-ngon-'.$index,
+            ]);
+            $old->forceFill(['created_at' => now()->subSeconds($secondsAgo)])->save();
+        }
+
+        // Another user posting "không ngon" and "ngon" right now must not affect viewerA.
+        $this->actingAs($viewerB)
+            ->withHeader('Idempotency-Key', 'viewer-b-khong-ngon')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'không ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published');
+
+        $this->actingAs($viewerB)
+            ->withHeader('Idempotency-Key', 'viewer-b-ngon')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published');
+
+        // ViewerA posting "không ngon" then "ngon" must not trigger substring or stale repeat block.
+        $this->actingAs($viewerA)
+            ->withHeader('Idempotency-Key', 'viewer-a-khong-ngon')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'không ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published');
+
+        $this->actingAs($viewerA)
+            ->withHeader('Idempotency-Key', 'viewer-a-ngon-fresh')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('spam_warning', false)
+            ->assertJsonPath('auto_blocked', false);
+
+        $this->assertDatabaseMissing('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewerA->id,
+        ]);
+    }
+
+    public function test_async_mode_blocks_three_identical_comments_in_30s_even_without_queue_worker_and_renders_consistent_avatar(): void
+    {
+        Queue::fake();
+        config(['services.moderation.async' => true]);
+
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Host User']);
+        $viewer = User::factory()->create(['role' => 'viewer', 'name' => 'Viewer Match']);
+        $stream = $this->stream($streamer);
+
+        // Watch page exposes current user name and deterministic avatar color matching JS helper.
+        $expectedColor = \App\Support\AvatarColor::for($viewer->id, $viewer->name);
+        $this->assertSame(
+            'hsl('.((($viewer->id * 137) + 41) % 360).' 42% 38%)',
+            $expectedColor,
+        );
+        $this->actingAs($viewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('data-current-user-name="Viewer Match"', false)
+            ->assertSee('background-color: '.$expectedColor, false);
+
+        // 1st send: published immediately, queued for AI check.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'sync-repeat-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('spam_warning', false)
+            ->assertJsonPath('auto_blocked', false);
+
+        // 2nd send within 30s: held pending_review + immediate warning.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'sync-repeat-2')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('spam_warning', true)
+            ->assertJsonPath('repeat_count', 2)
+            ->assertJsonPath('auto_blocked', false);
+
+        // 3rd send within 30s: immediate 10-minute temp block even though queue worker never ran.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'sync-repeat-3')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true)
+            ->assertJsonPath('repeat_count', 3);
+
+        $block = DB::table('channel_blocks')
+            ->where('streamer_id', $streamer->id)
+            ->where('blocked_user_id', $viewer->id)
+            ->first();
+        $this->assertNotNull($block);
+        $this->assertNotNull($block->expires_at);
+
+        // Visible in owner's blocked-users list with temporary badge.
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertSee('Viewer Match')
+            ->assertSee('Tạm chặn · Còn ~')
+            ->assertDontSee('is-permanent', false);
+
+        // 4th send is rejected immediately with 403 + is_blocked.
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'sync-repeat-4')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertForbidden()
+            ->assertJsonPath('is_blocked', true);
+
+        // After 11 minutes, temp block expires automatically and viewer can comment again.
+        $this->travel(11)->minutes();
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'sync-repeat-after-expiry')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
+            ->assertCreated()
+            ->assertJsonPath('comment.status', 'published')
+            ->assertJsonPath('auto_blocked', false);
     }
 
     public function test_obvious_spam_is_held_by_ai_then_hidden_by_moderator_with_both_audit_logs(): void
@@ -1572,7 +1963,7 @@ class CorePlatformTest extends TestCase
             ->assertSee('role="menu"', false)
             ->assertSee('data-confirm-delete', false)
             ->assertSee('comment-delete-dialog', false)
-            ->assertSee('Chặn người dùng…');
+            ->assertSee('Chặn người dùng này trên kênh');
 
         $this->actingAs($admin)
             ->get(route('streams.show', $stream))
@@ -2566,6 +2957,120 @@ class CorePlatformTest extends TestCase
             ->assertSee('OFFLINE');
     }
 
+    public function test_all_users_have_accessible_channels_and_my_channel_links(): void
+    {
+        $viewerOwner = User::factory()->create(['role' => 'viewer', 'name' => 'Viewer Creator']);
+        $otherViewer = User::factory()->create(['role' => 'viewer', 'name' => 'Other Viewer']);
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Admin Channel']);
+
+        // Own channel with zero streams returns 200 (never 404) and shows My Channel & blocked-users tab.
+        $this->actingAs($viewerOwner)
+            ->get(route('channels.show', $viewerOwner))
+            ->assertOk()
+            ->assertSee('Viewer Creator')
+            ->assertSee('Kênh của tôi')
+            ->assertSee('href="'.route('channels.show', $viewerOwner).'"', false)
+            ->assertSee('Kênh chưa có nội dung trong mục này.')
+            ->assertSee('Người dùng bị chặn');
+
+        // Create draft, live, ended VOD, and hidden stream owned by viewerOwner.
+        $draft = Stream::create([
+            'owner_id' => $viewerOwner->id,
+            'title' => 'Viewer Draft Session',
+            'stream_source_url' => '/images/live-placeholder.svg',
+            'media_type' => 'image',
+            'media_url' => '/images/live-placeholder.svg',
+            'is_live' => false,
+            'status' => 'draft',
+            'visibility' => 'public',
+            'spam_threshold' => 0.60,
+        ]);
+        $live = Stream::create([
+            'owner_id' => $viewerOwner->id,
+            'title' => 'Viewer Live Session',
+            'stream_source_url' => '/images/live-placeholder.svg',
+            'media_type' => 'image',
+            'media_url' => '/images/live-placeholder.svg',
+            'is_live' => true,
+            'status' => 'live',
+            'visibility' => 'public',
+            'spam_threshold' => 0.60,
+        ]);
+        $vod = Stream::create([
+            'owner_id' => $viewerOwner->id,
+            'title' => 'Viewer Recorded VOD',
+            'stream_source_url' => 'http://127.0.0.1:8888/live/stream-999/index.m3u8',
+            'media_type' => 'video',
+            'media_url' => '/storage/recordings/live/stream-999/replay.mp4',
+            'is_live' => false,
+            'status' => 'ended',
+            'visibility' => 'public',
+            'spam_threshold' => 0.60,
+        ]);
+        $hidden = Stream::create([
+            'owner_id' => $viewerOwner->id,
+            'title' => 'Viewer Hidden Room',
+            'stream_source_url' => '/images/live-placeholder.svg',
+            'media_type' => 'image',
+            'media_url' => '/images/live-placeholder.svg',
+            'is_live' => false,
+            'status' => 'ended',
+            'visibility' => 'hidden',
+            'spam_threshold' => 0.60,
+        ]);
+
+        // Owner sees draft, live, VOD, hidden, and manage links.
+        $this->actingAs($viewerOwner)
+            ->get(route('channels.show', $viewerOwner))
+            ->assertOk()
+            ->assertSee('Viewer Draft Session')
+            ->assertSee('Viewer Live Session')
+            ->assertSee('Viewer Recorded VOD')
+            ->assertSee('Viewer Hidden Room')
+            ->assertSee('NHÁP')
+            ->assertSee(route('streams.edit', $draft), false)
+            ->assertSee(route('channels.blocks.index', $viewerOwner), false);
+
+        // Other user can view viewerOwner's channel: sees public live & VOD, not draft/hidden or block tab.
+        $this->actingAs($otherViewer)
+            ->get(route('channels.show', $viewerOwner))
+            ->assertOk()
+            ->assertSee('Viewer Live Session')
+            ->assertSee('Viewer Recorded VOD')
+            ->assertDontSee('Viewer Draft Session')
+            ->assertDontSee('Viewer Hidden Room')
+            ->assertDontSee(route('channels.blocks.index', $viewerOwner), false);
+
+        // Videos tab shows ended VOD for public viewer.
+        $this->actingAs($otherViewer)
+            ->get(route('channels.show', ['streamer' => $viewerOwner, 'tab' => 'videos']))
+            ->assertOk()
+            ->assertSee('Viewer Recorded VOD')
+            ->assertDontSee('Viewer Live Session');
+
+        // Watch page links clearly to the owner's channel.
+        $this->actingAs($otherViewer)
+            ->get(route('streams.show', $live))
+            ->assertOk()
+            ->assertSee('Xem kênh')
+            ->assertSee('href="'.route('channels.show', $viewerOwner).'"', false);
+
+        // Admin user channel is also accessible (not 404).
+        $this->actingAs($otherViewer)
+            ->get(route('channels.show', $admin))
+            ->assertOk()
+            ->assertSee('Admin Channel');
+
+        // Non-existent user ID still returns 404.
+        $this->actingAs($otherViewer)
+            ->get('/channels/999999')
+            ->assertNotFound();
+
+        // Keep unused variable check clean.
+        $this->assertNotNull($vod->id);
+        $this->assertNotNull($hidden->id);
+    }
+
     public function test_viewer_can_subscribe_and_unsubscribe_directly_from_a_live_room(): void
     {
         $streamer = User::factory()->create(['role' => 'streamer']);
@@ -2809,7 +3314,276 @@ class CorePlatformTest extends TestCase
         $this->actingAs($streamer)
             ->get(route('channels.blocks.index', $streamer))
             ->assertOk()
-            ->assertSee('Người dùng đã chặn');
+            ->assertSee('Người dùng đã chặn')
+            ->assertSee('value="10m"', false)
+            ->assertSee('10 phút')
+            ->assertSee('value="30m"', false)
+            ->assertSee('30 phút');
+
+        $tenMinViewer = User::factory()->create(['role' => 'viewer', 'name' => 'Ten Min Viewer']);
+        $thirtyMinViewer = User::factory()->create(['role' => 'viewer', 'name' => 'Thirty Min Viewer']);
+
+        $this->actingAs($streamer)
+            ->post(route('channels.blocks.store', $streamer), [
+                'email' => $tenMinViewer->email,
+                'duration' => '10m',
+            ])
+            ->assertRedirect();
+
+        $tenMinBlock = DB::table('channel_blocks')
+            ->where('streamer_id', $streamer->id)
+            ->where('blocked_user_id', $tenMinViewer->id)
+            ->first();
+        $this->assertNotNull($tenMinBlock?->expires_at);
+        $tenMinDiff = now()->diffInSeconds(\Carbon\Carbon::parse($tenMinBlock->expires_at, 'UTC'), false) / 60;
+        $this->assertGreaterThan(8.5, $tenMinDiff);
+        $this->assertLessThanOrEqual(10.5, $tenMinDiff);
+
+        $this->actingAs($streamer)
+            ->post(route('channels.blocks.store', $streamer), [
+                'email' => $thirtyMinViewer->email,
+                'duration' => '30m',
+            ])
+            ->assertRedirect();
+
+        $thirtyMinBlock = DB::table('channel_blocks')
+            ->where('streamer_id', $streamer->id)
+            ->where('blocked_user_id', $thirtyMinViewer->id)
+            ->first();
+        $this->assertNotNull($thirtyMinBlock?->expires_at);
+        $thirtyMinDiff = now()->diffInSeconds(\Carbon\Carbon::parse($thirtyMinBlock->expires_at, 'UTC'), false) / 60;
+        $this->assertGreaterThan(28.5, $thirtyMinDiff);
+        $this->assertLessThanOrEqual(30.5, $thirtyMinDiff);
+
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertSee('Ten Min Viewer')
+            ->assertSee('Thirty Min Viewer')
+            ->assertSee('Tạm chặn · Còn ~')
+            ->assertDontSee('is-permanent', false);
+    }
+
+    public function test_auto_banned_user_gets_realtime_block_signal_and_owner_can_block_unblock_from_ui(): void
+    {
+        config([
+            'services.moderation.async' => true,
+            'services.moderation.auto_ban_threshold' => 0.92,
+            'services.chat_push.internal_url' => 'http://127.0.0.1:8002',
+            'services.chat_push.public_url' => 'http://26.237.45.72:8002',
+            'services.chat_push.secret' => 'test-only-push-secret',
+        ]);
+        Http::fake([
+            'http://127.0.0.1:8002/internal/events' => Http::response(['ok' => true], 200),
+            'http://127.0.0.1:8001/v1/moderate' => Http::response([
+                'spam_score' => 0.97,
+                'label' => 'spam',
+                'reason' => 'Severe abuse detected.',
+            ], 200),
+        ]);
+
+        $owner = User::factory()->create(['role' => 'streamer', 'name' => 'Room Owner']);
+        $offender = User::factory()->create(['role' => 'viewer', 'name' => 'Abusive Viewer']);
+        $otherViewer = User::factory()->create(['role' => 'viewer', 'name' => 'Normal Viewer']);
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'System Admin']);
+        $stream = $this->stream($owner);
+
+        // 1. AI auto-bans offender in background -> emits user.blocked push event.
+        $this->actingAs($offender)
+            ->withHeader('Idempotency-Key', 'autoban-realtime-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Severely toxic comment'])
+            ->assertCreated();
+
+        Http::assertSent(fn (Request $request): bool =>
+            $request->url() === 'http://127.0.0.1:8002/internal/events'
+            && $request['event'] === 'user.blocked'
+            && $request['author_id'] === $offender->id
+            && $request['is_blocked'] === true
+        );
+
+        // 2. Subsequent comment store & poll immediately return 403 + is_blocked: true.
+        $this->actingAs($offender)
+            ->withHeader('Idempotency-Key', 'autoban-realtime-2')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Trying again'])
+            ->assertForbidden()
+            ->assertJsonPath('is_blocked', true);
+
+        $this->actingAs($offender)
+            ->getJson(route('streams.comments.poll', $stream))
+            ->assertForbidden()
+            ->assertJsonPath('is_blocked', true);
+
+        // 3. Regular viewer cannot view blocklist, block, or unblock another user.
+        $this->actingAs($otherViewer)
+            ->get(route('channels.blocks.index', $owner))
+            ->assertForbidden();
+        $this->actingAs($otherViewer)
+            ->postJson(route('channels.blocks.store', $owner), ['blocked_user_id' => $offender->id])
+            ->assertForbidden();
+        $this->actingAs($otherViewer)
+            ->delete(route('channels.blocks.destroy', [$owner, $offender]))
+            ->assertForbidden();
+
+        // 4. Channel owner sees blocked user with AI reason and can unblock.
+        $this->actingAs($owner)
+            ->get(route('channels.blocks.index', $owner))
+            ->assertOk()
+            ->assertSee('Abusive Viewer')
+            ->assertSee('Severe abuse detected.')
+            ->assertSee('Mở chặn');
+
+        $this->actingAs($owner)
+            ->delete(route('channels.blocks.destroy', [$owner, $offender]))
+            ->assertRedirect();
+
+        $this->assertDatabaseMissing('channel_blocks', [
+            'streamer_id' => $owner->id,
+            'blocked_user_id' => $offender->id,
+        ]);
+
+        // 5. Watch page exposes quick-block button for owner (on viewer, never on self/admin) and not for viewers.
+        Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $otherViewer->id,
+            'body' => 'Hello from viewer',
+            'status' => 'published',
+            'moderation_source' => 'ai',
+            'idempotency_key' => 'watch-block-viewer-comment',
+        ]);
+        Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $admin->id,
+            'body' => 'Hello from admin',
+            'status' => 'published',
+            'moderation_source' => 'manual',
+            'idempotency_key' => 'watch-block-admin-comment',
+        ]);
+
+        $this->actingAs($owner)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('data-can-block-users="true"', false)
+            ->assertSee('data-block-user-id="'.$otherViewer->id.'"', false)
+            ->assertDontSee('data-block-user-id="'.$admin->id.'"', false)
+            ->assertDontSee('data-block-user-id="'.$owner->id.'"', false);
+
+        $this->actingAs($otherViewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('data-can-block-users="false"', false)
+            ->assertDontSee('Chặn người dùng này trên kênh');
+
+        // 6. Owner can quick-block a viewer via JSON blocked_user_id, but not admin or self.
+        $this->actingAs($owner)
+            ->postJson(route('channels.blocks.store', $owner), [
+                'blocked_user_id' => $otherViewer->id,
+                'duration' => 'permanent',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('blocked_user_id', $otherViewer->id);
+
+        $this->actingAs($owner)
+            ->postJson(route('channels.blocks.store', $owner), ['blocked_user_id' => $admin->id])
+            ->assertUnprocessable();
+        $this->actingAs($owner)
+            ->postJson(route('channels.blocks.store', $owner), ['blocked_user_id' => $owner->id])
+            ->assertUnprocessable();
+    }
+
+    public function test_viewer_can_report_comment_to_admin_and_cannot_self_report(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer', 'name' => 'Stream Owner']);
+        $reporter = User::factory()->create(['role' => 'viewer', 'name' => 'Reporter Viewer']);
+        $target = User::factory()->create(['role' => 'viewer', 'name' => 'Target Viewer']);
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Platform Admin']);
+        $stream = $this->stream($owner);
+        $stream->update(['title' => 'Reported Live Room']);
+
+        $otherComment = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $target->id,
+            'body' => 'Suspicious scam link comment',
+            'status' => 'published',
+            'moderation_source' => 'ai',
+            'idempotency_key' => 'report-target-comment',
+        ]);
+        $ownComment = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $reporter->id,
+            'body' => 'My own comment',
+            'status' => 'published',
+            'moderation_source' => 'ai',
+            'idempotency_key' => 'report-own-comment',
+        ]);
+
+        // Reporter sees "Báo vi phạm" on target comment, not "Chặn", and no report button on own comment.
+        $this->actingAs($reporter)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('data-report-comment-id="'.$otherComment->id.'"', false)
+            ->assertSee('Báo vi phạm')
+            ->assertDontSee('data-report-comment-id="'.$ownComment->id.'"', false)
+            ->assertDontSee('Chặn người dùng này trên kênh');
+
+        // Cannot self-report own comment.
+        $this->actingAs($reporter)
+            ->postJson(route('streams.comments.report', [$stream, $ownComment]), ['reason' => 'Self test'])
+            ->assertUnprocessable();
+
+        // Valid report succeeds (201), records moderation_logs user_report without altering comment status.
+        $this->actingAs($reporter)
+            ->postJson(route('streams.comments.report', [$stream, $otherComment]), ['reason' => 'Lừa đảo trong chat'])
+            ->assertCreated()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('duplicate', false);
+
+        $this->assertSame('published', $otherComment->fresh()->status);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $otherComment->id,
+            'actor_id' => $reporter->id,
+            'action' => 'user_report',
+            'old_status' => 'published',
+            'new_status' => 'published',
+            'new_reason' => 'Lừa đảo trong chat',
+        ]);
+
+        // Duplicate report from same user returns 200 duplicate without adding a second log.
+        $this->actingAs($reporter)
+            ->postJson(route('streams.comments.report', [$stream, $otherComment]), ['reason' => 'Spam report'])
+            ->assertOk()
+            ->assertJsonPath('duplicate', true);
+        $this->assertSame(
+            1,
+            ModerationLog::query()
+                ->where('comment_id', $otherComment->id)
+                ->where('action', 'user_report')
+                ->count(),
+        );
+
+        // Viewer and streamer cannot access admin reports endpoint.
+        $this->actingAs($reporter)->getJson(route('admin.reports.index'))->assertForbidden();
+        $this->actingAs($owner)->getJson(route('admin.reports.index'))->assertForbidden();
+
+        // Admin sees the report in JSON endpoint, header bell dropdown, and statistics page.
+        $this->actingAs($admin)
+            ->getJson(route('admin.reports.index'))
+            ->assertOk()
+            ->assertJsonPath('count', 1)
+            ->assertJsonPath('reports.0.comment_id', $otherComment->id)
+            ->assertJsonPath('reports.0.reporter_name', 'Reporter Viewer')
+            ->assertJsonPath('reports.0.reason', 'Lừa đảo trong chat')
+            ->assertJsonPath('reports.0.stream_url', route('streams.show', $stream));
+
+        $this->actingAs($admin)
+            ->get(route('admin.statistics'))
+            ->assertOk()
+            ->assertSee('notification-badge', false)
+            ->assertSee('Báo cáo vi phạm từ người dùng (1)')
+            ->assertSee('Reporter Viewer')
+            ->assertSee('Suspicious scam link comment')
+            ->assertSee('Lừa đảo trong chat')
+            ->assertSee(route('streams.show', $stream), false);
     }
 
     public function test_block_expiration_and_admin_global_blocklist_with_null_blocker(): void
@@ -2970,6 +3744,123 @@ class CorePlatformTest extends TestCase
         // Invalid --stream-id fails gracefully.
         $this->artisan('streams:reset-live', ['--stream-id' => 'abc'])
             ->assertExitCode(2);
+    }
+
+    public function test_attach_recording_and_ended_watch_page_render_vod_or_safe_fallback(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($streamer);
+        $originalHls = 'http://127.0.0.1:8888/live/stream-'.$stream->id.'/index.m3u8';
+        $stream->update([
+            'is_live' => true,
+            'status' => 'live',
+            'media_type' => 'video',
+            'media_url' => $originalHls,
+            'stream_source_url' => $originalHls,
+        ]);
+
+        // Ended stream without any recording must never emit data-hls-url.
+        $endedNoVod = $this->stream($streamer);
+        $endedNoVod->update([
+            'is_live' => false,
+            'status' => 'ended',
+            'media_type' => 'video',
+            'media_url' => 'http://127.0.0.1:8888/live/stream-'.$endedNoVod->id.'/index.m3u8',
+            'stream_source_url' => 'http://127.0.0.1:8888/live/stream-'.$endedNoVod->id.'/index.m3u8',
+        ]);
+        $this->get(route('streams.show', $endedNoVod))
+            ->assertOk()
+            ->assertDontSee('data-hls-url', false)
+            ->assertSee('Phiên live đã kết thúc (không có bản ghi xem lại)');
+
+        $recordingDir = storage_path('app/public/recordings/live/stream-'.$stream->id);
+        $recordingFile = $recordingDir.DIRECTORY_SEPARATOR.'2026-12-28_09-30-00-000001.mp4';
+        $outsideFile = storage_path('app/outside-test-'.$stream->id.'.mp4');
+        $emptyFile = $recordingDir.DIRECTORY_SEPARATOR.'empty.mp4';
+
+        try {
+            if (! is_dir($recordingDir)) {
+                mkdir($recordingDir, 0775, true);
+            }
+            file_put_contents($recordingFile, 'fake-fmp4-payload');
+            file_put_contents($outsideFile, 'outside-payload');
+            file_put_contents($emptyFile, '');
+
+            // Path outside storage/app/public/recordings must be rejected.
+            $this->artisan('streams:attach-recording', [
+                '--path' => 'live/stream-'.$stream->id,
+                '--file' => $outsideFile,
+            ])->assertExitCode(2);
+            $this->assertSame($originalHls, $stream->fresh()->media_url);
+
+            // Empty MP4 file is ignored safely.
+            $this->artisan('streams:attach-recording', [
+                '--path' => 'live/stream-'.$stream->id,
+                '--file' => $emptyFile,
+            ])->assertSuccessful();
+            $this->assertSame($originalHls, $stream->fresh()->media_url);
+
+            // Valid recording attaches even while live, but live Watch still plays HLS.
+            $this->artisan('streams:attach-recording', [
+                '--path' => 'live/stream-'.$stream->id,
+                '--file' => $recordingFile,
+            ])->assertSuccessful();
+
+            $expectedUrl = '/storage/recordings/live/stream-'.$stream->id.'/2026-12-28_09-30-00-000001.mp4';
+            $this->assertSame($expectedUrl, $stream->fresh()->media_url);
+            $this->assertSame('video', $stream->fresh()->media_type);
+            $this->assertSame($originalHls, $stream->fresh()->stream_source_url);
+
+            $this->get(route('streams.show', $stream))
+                ->assertOk()
+                ->assertSee('data-hls-url="'.$originalHls.'"', false);
+
+            // Reset stream to ended; Watch renders native MP4 VOD with no HLS retry hook.
+            $this->artisan('streams:reset-live', ['--path' => 'live/stream-'.$stream->id])
+                ->assertSuccessful();
+
+            $this->get(route('streams.show', $stream))
+                ->assertOk()
+                ->assertDontSee('data-hls-url', false)
+                ->assertSee($expectedUrl, false)
+                ->assertSee('type="video/mp4"', false)
+                ->assertSee('Bản ghi (MP4)');
+
+            // Fallback inside streams:reset-live attaches latest MP4 when media_url is still .m3u8.
+            $stream->update([
+                'is_live' => true,
+                'status' => 'live',
+                'media_url' => $originalHls,
+            ]);
+            $this->artisan('streams:reset-live', ['--path' => 'live/stream-'.$stream->id])
+                ->assertSuccessful();
+            $this->assertSame($expectedUrl, $stream->fresh()->media_url);
+
+            // If the recording file disappears, Watch falls back safely instead of rendering a 404 <source>.
+            unlink($recordingFile);
+            $this->get(route('streams.show', $stream))
+                ->assertOk()
+                ->assertDontSee('data-hls-url', false)
+                ->assertDontSee($expectedUrl, false)
+                ->assertSee('Phiên live đã kết thúc (không có bản ghi xem lại)');
+        } finally {
+            foreach ([$recordingFile, $emptyFile, $outsideFile] as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
+            }
+            if (is_dir($recordingDir)) {
+                @rmdir($recordingDir);
+            }
+            $liveDir = dirname($recordingDir);
+            if (is_dir($liveDir) && (scandir($liveDir) === ['.', '..'])) {
+                @rmdir($liveDir);
+            }
+            $rootDir = dirname($liveDir);
+            if (is_dir($rootDir) && (scandir($rootDir) === ['.', '..'])) {
+                @rmdir($rootDir);
+            }
+        }
     }
 
     public function test_hidden_and_deleted_content_is_visible_only_to_owner_and_admin_on_channel_page(): void

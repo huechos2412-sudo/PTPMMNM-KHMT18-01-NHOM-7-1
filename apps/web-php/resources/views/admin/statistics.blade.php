@@ -46,6 +46,29 @@
         </div>
     </section>
 
+    <section class="moderation-panel" id="user-reports">
+        <h2>Báo cáo vi phạm từ người dùng ({{ $userReports->count() }})</h2>
+        @forelse ($userReports as $report)
+            <article class="moderation-item">
+                <div>
+                    <strong>{{ $report->actor?->name ?? 'Người dùng đã xóa' }}</strong>
+                    <span class="muted"> báo cáo bình luận của <strong>{{ $report->comment?->user?->name ?? 'Khách' }}</strong> · {{ $report->created_at?->format('d/m/Y H:i') }}</span>
+                    @if ($report->comment)
+                        <p>“{{ $report->comment->body }}”</p>
+                    @endif
+                    <span class="muted">Lý do: {{ $report->new_reason ?: 'Người xem báo vi phạm bình luận.' }}</span>
+                    @if ($report->comment?->stream)
+                        <div>
+                            <a class="quick-action" href="{{ route('streams.show', $report->comment->stream) }}">Mở phòng: {{ $report->comment->stream->title }}</a>
+                        </div>
+                    @endif
+                </div>
+            </article>
+        @empty
+            <p class="muted">Chưa có báo cáo vi phạm nào từ người dùng.</p>
+        @endforelse
+    </section>
+
     <section class="moderation-panel">
         <h2>Hoạt động kiểm duyệt gần đây</h2>
         @forelse ($recentLogs as $log)

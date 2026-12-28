@@ -1,4 +1,5 @@
 import {
+    getAvatarColor,
     getCommentMutationId,
     getExponentialBackoffDelay,
     getPollingDelay,
@@ -16,9 +17,15 @@ import {
     const canModerate = app.dataset.canModerate === 'true';
     const canManageComments = app.dataset.canManageComments === 'true';
     const canInspect = app.dataset.canInspect === 'true';
+    const canBlockUsers = app.dataset.canBlockUsers === 'true';
     const currentUserId = Number(app.dataset.currentUserId || 0);
+    const currentUserName = (app.dataset.currentUserName || '').trim();
+    const streamerId = Number(app.dataset.streamerId || 0);
     const blockUsersUrl = app.dataset.blockUsersUrl || '';
+    const blockStoreUrl = app.dataset.blockStoreUrl || '';
+    const reportBase = app.dataset.reportBase || '';
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+    let isChannelBlocked = false;
     let afterId = Number(app.dataset.afterId || 0);
     let moderationCursor = Number(app.dataset.moderationCursor || 0);
     let polling = false;
@@ -113,13 +120,15 @@ import {
 
         const head = document.createElement('div');
         head.className = 'comment-head';
+        const displayName = currentUserName || 'Bạn';
         const author = document.createElement('strong');
         author.className = 'comment-author';
-        author.textContent = 'Bạn';
+        author.textContent = displayName;
         const avatar = document.createElement('span');
         avatar.className = 'comment-avatar';
         avatar.setAttribute('aria-hidden', 'true');
-        avatar.textContent = 'B';
+        avatar.textContent = initials(displayName);
+        avatar.style.backgroundColor = getAvatarColor(currentUserId, displayName);
         const state = document.createElement('span');
         state.className = 'comment-send-state';
         state.textContent = 'Đang gửi...';
@@ -213,8 +222,110 @@ import {
         menu.append(separator);
     }
 
+    function canReportAuthor(comment) {
+        const authorId = Number(comment?.author_id || 0);
+        return currentUserId > 0
+            && Boolean(reportBase)
+            && authorId !== currentUserId;
+    }
+
+    function canBlockAuthor(comment) {
+        const authorId = Number(comment?.author_id || 0);
+        return canBlockUsers
+            && Boolean(blockStoreUrl)
+            && authorId > 0
+            && authorId !== streamerId
+            && authorId !== currentUserId
+            && comment?.author_badge !== 'Admin';
+    }
+
+    function applyChannelBlockedState(message) {
+        const text = message || 'Bạn đã bị chặn bình luận trên kênh này.';
+        if (isChannelBlocked) return;
+        isChannelBlocked = true;
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+        pushAbortController?.abort();
+        pushConnected = false;
+
+        const form = document.getElementById('comment-form');
+        const input = document.getElementById('comment-body');
+        const submitButton = form?.querySelector('button[type="submit"]');
+        const feedback = document.getElementById('comment-feedback');
+        if (input) {
+            input.disabled = true;
+            input.value = '';
+            input.placeholder = 'Bạn đã bị chặn bình luận trên kênh này.';
+        }
+        if (submitButton) submitButton.disabled = true;
+        if (feedback) feedback.textContent = text;
+
+        if (form && !document.getElementById('chat-blocked-banner')) {
+            const banner = document.createElement('div');
+            banner.className = 'chat-blocked-banner';
+            banner.id = 'chat-blocked-banner';
+            banner.setAttribute('role', 'alert');
+            banner.textContent = text;
+            form.parentElement?.insertBefore(banner, form);
+        }
+
+        setConnection('disconnected', 'Đã bị chặn');
+        showToast(text, 'error');
+    }
+
+    async function blockUserFromComment(userId, userName) {
+        if (!canBlockUsers || !blockStoreUrl) return;
+        const confirmed = window.confirm(`Chặn người dùng "${userName}" trên kênh này?`);
+        if (!confirmed) return;
+
+        try {
+            const response = await fetch(blockStoreUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrf,
+                },
+                body: JSON.stringify({
+                    blocked_user_id: Number(userId),
+                    duration: 'permanent',
+                }),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const validationMsg = payload?.errors?.email?.[0] || payload?.errors?.blocked_user_id?.[0];
+                throw new Error(validationMsg || payload?.message || 'Không thể chặn người dùng.');
+            }
+            showToast(payload?.message || `Đã chặn ${userName} khỏi kênh.`);
+        } catch (error) {
+            showToast(error?.message || 'Không thể chặn người dùng.', 'error');
+        }
+    }
+
+    function createMenuSvg(paths) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        paths.forEach((attrs) => {
+            const el = document.createElementNS('http://www.w3.org/2000/svg', attrs.tag);
+            Object.entries(attrs).forEach(([k, v]) => {
+                if (k !== 'tag') el.setAttribute(k, v);
+            });
+            svg.append(el);
+        });
+        return svg;
+    }
+
     function createCommentActionMenu(comment) {
         const items = [];
+        if (canReportAuthor(comment)) items.push('report');
+        if (canBlockAuthor(comment)) items.push('block-user');
         if (canInspect) items.push('history');
         if (canModerate && comment.status === 'pending_review') {
             items.push('approve');
@@ -223,7 +334,6 @@ import {
             items.push('restore');
         }
         if (canManageComments && comment.status !== 'hidden') items.push('manual-hide');
-        if (blockUsersUrl) items.push('block-user');
         if (canManageComments) items.push('delete');
         if (!items.length) return null;
 
@@ -253,6 +363,44 @@ import {
         menu.hidden = true;
         trigger.setAttribute('aria-controls', menu.id);
 
+        const hasQuickActions = canReportAuthor(comment) || canBlockAuthor(comment);
+        const hasModerationActions = canInspect
+            || (canModerate && (comment.status === 'pending_review' || comment.status === 'hidden'))
+            || canManageComments;
+
+        if (canReportAuthor(comment)) {
+            const reportButton = document.createElement('button');
+            reportButton.type = 'button';
+            reportButton.className = 'comment-menu-item';
+            reportButton.setAttribute('role', 'menuitem');
+            reportButton.dataset.reportCommentId = String(comment.id);
+            reportButton.dataset.reportUrl = `${reportBase}/${comment.id}/report`;
+            reportButton.dataset.reportPreview = (comment.body || '').slice(0, 120);
+            reportButton.append(
+                createMenuSvg([{ tag: 'path', d: 'M4 22V4a1 1 0 0 1 1-1h11l-1.5 4.5L16 12H4' }]),
+                document.createTextNode('Báo vi phạm'),
+            );
+            menu.append(reportButton);
+        }
+        if (canBlockAuthor(comment)) {
+            const blockButton = document.createElement('button');
+            blockButton.type = 'button';
+            blockButton.className = 'comment-menu-item is-danger';
+            blockButton.setAttribute('role', 'menuitem');
+            blockButton.dataset.blockUserId = String(comment.author_id);
+            blockButton.dataset.blockUserName = comment.author || 'người dùng';
+            blockButton.append(
+                createMenuSvg([
+                    { tag: 'circle', cx: '12', cy: '12', r: '9' },
+                    { tag: 'path', d: 'm6.5 6.5 11 11' },
+                ]),
+                document.createTextNode('Chặn người dùng này trên kênh'),
+            );
+            menu.append(blockButton);
+        }
+        if (hasQuickActions && hasModerationActions) {
+            addMenuSeparator(menu);
+        }
         if (canInspect) addHistoryButton(menu, comment.id);
         if (canModerate && comment.status === 'pending_review') {
             addActionForm(menu, comment.id, 'approve', 'Duyệt');
@@ -262,14 +410,6 @@ import {
         }
         if (canManageComments && comment.status !== 'hidden') {
             addManualCommentAction(menu, comment.id, 'hide', 'Ẩn bình luận');
-        }
-        if (blockUsersUrl) {
-            const blockLink = document.createElement('a');
-            blockLink.className = 'comment-menu-item';
-            blockLink.href = blockUsersUrl;
-            blockLink.setAttribute('role', 'menuitem');
-            blockLink.textContent = 'Chặn người dùng…';
-            menu.append(blockLink);
         }
         if (canManageComments) {
             if (menu.childElementCount) addMenuSeparator(menu);
@@ -351,10 +491,8 @@ import {
         return (name || 'K').trim().slice(0, 1).toLocaleUpperCase('vi');
     }
 
-    function avatarColor(name) {
-        let hash = 0;
-        for (const character of name || '') hash = (hash * 31 + character.codePointAt(0)) | 0;
-        return `hsl(${Math.abs(hash) % 360} 42% 38%)`;
+    function avatarColor(authorId, name) {
+        return getAvatarColor(authorId, name);
     }
 
     function renderComment(comment, targetList = list) {
@@ -422,15 +560,25 @@ import {
 
         const head = document.createElement('div');
         head.className = 'comment-head';
-        const authorName = comment.author || 'Bạn';
+        const authorName = comment.author || currentUserName || 'Bạn';
         const avatar = document.createElement('span');
         avatar.className = 'comment-avatar';
         avatar.setAttribute('aria-hidden', 'true');
         avatar.textContent = initials(authorName);
-        avatar.style.backgroundColor = avatarColor(authorName);
-        const author = document.createElement('strong');
-        author.className = 'comment-author';
-        author.textContent = authorName;
+        avatar.style.backgroundColor = avatarColor(comment.author_id, authorName);
+        let author;
+        if (targetList === list && (canBlockAuthor(comment) || canReportAuthor(comment))) {
+            author = document.createElement('button');
+            author.type = 'button';
+            author.className = 'comment-author comment-author-button';
+            author.dataset.openCommentMenu = '';
+            author.title = `Mở thao tác cho ${authorName}`;
+            author.textContent = authorName;
+        } else {
+            author = document.createElement('strong');
+            author.className = 'comment-author';
+            author.textContent = authorName;
+        }
         head.append(avatar, author);
 
         if (comment.author_badge) {
@@ -605,7 +753,7 @@ import {
     }
 
     async function poll() {
-        if (polling) return;
+        if (polling || isChannelBlocked) return;
         polling = true;
         let retryDelayMs = 0;
         let pollTimedOut = false;
@@ -625,6 +773,11 @@ import {
                 signal: controller.signal,
             });
             if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                if (response.status === 403 && errorData?.is_blocked) {
+                    applyChannelBlockedState(errorData.message);
+                    return;
+                }
                 const error = new Error('Comment polling request failed.');
                 error.httpStatus = response.status;
                 error.retryAfterMs = retryAfterMilliseconds(response.headers.get('Retry-After'));
@@ -699,11 +852,13 @@ import {
         } finally {
             window.clearTimeout(timeoutId);
             polling = false;
-            const delay = retryDelayMs > 0
-                ? retryDelayMs
-                : (pushPollRequested ? 0 : getPollingDelay(pushConnected, document.hidden));
-            pushPollRequested = false;
-            pollTimer = window.setTimeout(poll, delay);
+            if (!isChannelBlocked) {
+                const delay = retryDelayMs > 0
+                    ? retryDelayMs
+                    : (pushPollRequested ? 0 : getPollingDelay(pushConnected, document.hidden));
+                pushPollRequested = false;
+                pollTimer = window.setTimeout(poll, delay);
+            }
         }
     }
 
@@ -740,6 +895,10 @@ import {
                     clientTempIdsByCommentId.delete(String(queuedData.comment_id));
                     const feedback = document.getElementById('comment-feedback');
                     if (feedback) feedback.textContent = 'Bình luận đã được tiếp nhận và đang chờ kiểm duyệt.';
+                }
+                if (queuedName === 'user.blocked' && Number(queuedData.author_id) === currentUserId) {
+                    applyChannelBlockedState(queuedData.reason);
+                    return;
                 }
                 if (queuedName === 'stream.status_changed') {
                     const livePill = document.querySelector('.live-pill');
@@ -906,6 +1065,7 @@ import {
 
     document.getElementById('comment-form')?.addEventListener('submit', async (event) => {
         event.preventDefault();
+        if (isChannelBlocked) return;
         const form = event.currentTarget;
         const input = form.elements.body;
         const button = form.querySelector('button[type="submit"]');
@@ -944,12 +1104,31 @@ import {
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) {
+                if (response.status === 403 && data?.is_blocked) {
+                    removeOptimisticComment(clientTempId);
+                    input.value = '';
+                    pendingKey = null;
+                    pendingBody = null;
+                    pendingTempId = null;
+                    applyChannelBlockedState(data.message);
+                    return;
+                }
                 const error = new Error();
                 error.httpStatus = response.status;
                 error.retryAfterMs = retryAfterMilliseconds(response.headers.get('Retry-After'))
                     || (Number(data?.retry_after) > 0 ? Number(data.retry_after) * 1000 : 0);
                 error.validationMessage = data?.errors?.body?.[0] || '';
                 throw error;
+            }
+
+            if (data.auto_blocked) {
+                removeOptimisticComment(clientTempId);
+                input.value = '';
+                pendingKey = null;
+                pendingBody = null;
+                pendingTempId = null;
+                applyChannelBlockedState(data.message);
+                return;
             }
 
             if (data.comment) {
@@ -987,7 +1166,7 @@ import {
             feedback.textContent = commentRequestErrorMessage(error);
             showToast(feedback.textContent, 'error');
         } finally {
-            button.disabled = false;
+            if (!isChannelBlocked) button.disabled = false;
         }
     });
 
@@ -1183,6 +1362,73 @@ import {
         }
     }
 
+    const reportDialog = document.getElementById('comment-report-dialog');
+    const reportForm = document.getElementById('comment-report-form');
+    const reportPreview = document.getElementById('comment-report-preview');
+    const reportReason = document.getElementById('comment-report-reason');
+    let pendingReportUrl = '';
+    let reportReturnFocus = null;
+
+    function openReportDialog(button) {
+        if (!reportDialog?.showModal) {
+            showToast('Trình duyệt không hỗ trợ hộp báo vi phạm.', 'error');
+            return;
+        }
+        pendingReportUrl = button.dataset.reportUrl || '';
+        if (!pendingReportUrl) return;
+        reportReturnFocus = activeActionMenu?.trigger
+            || button.closest('[data-comment-action-wrap]')?.querySelector('[data-comment-menu-trigger]')
+            || null;
+        closeActionMenu();
+        if (reportPreview) {
+            reportPreview.textContent = button.dataset.reportPreview
+                ? `Nội dung: “${button.dataset.reportPreview}”`
+                : '';
+        }
+        if (reportReason) reportReason.value = '';
+        reportDialog.showModal();
+        reportReason?.focus();
+    }
+
+    reportDialog?.querySelector('[data-report-cancel]')?.addEventListener('click', () => {
+        reportDialog.close('cancel');
+    });
+    reportDialog?.addEventListener('close', () => {
+        if (reportReturnFocus?.isConnected) reportReturnFocus.focus();
+        reportReturnFocus = null;
+        pendingReportUrl = '';
+    });
+    reportForm?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!pendingReportUrl) return;
+        const submitBtn = reportForm.querySelector('[data-report-submit]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+            const response = await fetch(pendingReportUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrf,
+                },
+                body: JSON.stringify({
+                    reason: reportReason?.value.trim() || '',
+                }),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(payload?.message || 'Không thể gửi báo cáo vi phạm.');
+            }
+            reportDialog.close('submitted');
+            showToast(payload?.message || 'Đã gửi báo cáo vi phạm tới Admin.');
+        } catch (error) {
+            showToast(error?.message || 'Không thể gửi báo cáo vi phạm.', 'error');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
+        }
+    });
+
     const deleteDialog = document.getElementById('comment-delete-dialog');
     let pendingDeleteForm = null;
     let pendingDeleteSubmitter = null;
@@ -1347,6 +1593,42 @@ import {
         if (trigger) {
             openActionMenu(trigger);
             return;
+        }
+
+        const reportButton = target.closest('[data-report-comment-id]');
+        if (reportButton) {
+            openReportDialog(reportButton);
+            return;
+        }
+
+        const blockButton = target.closest('[data-block-user-id]');
+        if (blockButton) {
+            if (activeActionMenu?.menu.contains(blockButton)) closeActionMenu();
+            blockUserFromComment(
+                blockButton.dataset.blockUserId,
+                blockButton.dataset.blockUserName || 'người dùng',
+            );
+            return;
+        }
+
+        const openMenuButton = target.closest('[data-open-comment-menu]');
+        if (openMenuButton) {
+            const rowTrigger = openMenuButton.closest('[data-comment-id]')
+                ?.querySelector('[data-comment-menu-trigger]');
+            if (rowTrigger) openActionMenu(rowTrigger);
+            return;
+        }
+
+        const commentRow = target.closest('#comment-list .comment[data-comment-id]');
+        if (
+            commentRow
+            && !target.closest('a, button, form, input, textarea, [role="menu"]')
+        ) {
+            const rowTrigger = commentRow.querySelector('[data-comment-menu-trigger]');
+            if (rowTrigger) {
+                openActionMenu(rowTrigger);
+                return;
+            }
         }
 
         const historyButton = target.closest('[data-history-url]');

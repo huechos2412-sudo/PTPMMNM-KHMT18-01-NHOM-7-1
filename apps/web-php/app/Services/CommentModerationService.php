@@ -17,6 +17,8 @@ use Throwable;
 
 class CommentModerationService
 {
+    public const REPEAT_BLOCK_MINUTES = 10;
+
     public function moderate(
         Comment $comment,
         Stream $stream,
@@ -24,13 +26,14 @@ class CommentModerationService
         ModerationClientInterface $moderationClient,
         ?User $author = null,
     ): CommentModerationOutcome {
-        $repeatCount = $authorId === null
-            ? 0
-            : $stream->comments()
-                ->where('id', '<', $comment->id)
-                ->where('user_id', $authorId)
-                ->where('body', $comment->body)
-                ->count();
+        $preFilter = app(CommentPreFilterService::class);
+        $repeatCount = $preFilter->countRecentExactRepeats(
+            $stream,
+            $authorId,
+            $comment->body,
+            beforeCommentId: $comment->id,
+            referenceTime: $comment->created_at ?? now(),
+        );
 
         $appliedThreshold = (float) $stream->spam_threshold;
         $thresholdLevel = ModerationThresholdLevel::fromThreshold($appliedThreshold);
@@ -97,9 +100,10 @@ class CommentModerationService
                 'exception_type' => $exception::class,
             ]);
 
+            $fallbackStatus = $comment->status === 'published' ? 'published' : 'pending_review';
             $this->persistDecision(
                 $comment,
-                status: 'pending_review',
+                status: $fallbackStatus,
                 spamScore: null,
                 source: 'fallback_pending',
                 action: 'fallback_pending',
@@ -158,27 +162,73 @@ class CommentModerationService
             ],
         );
 
-        $repeatSpamWarning = $repeatCount === 1;
-        if ($repeatSpamWarning) {
-            $this->persistRepeatSpamWarning($comment);
-        }
+        $repeatOutcome = $this->enforceRepeatSpamRule($comment, $stream, $authorId, $repeatCount);
 
-        $repeatSpamBlocked = false;
-        if ($authorId !== null && $repeatCount >= 2) {
-            $repeatSpamBlocked = $this->applyAutomaticChannelBlock(
-                $comment,
+        return new CommentModerationOutcome(
+            repeatSpamWarning: $repeatOutcome['warning'],
+            autoBlocked: false,
+            repeatSpamBlocked: $repeatOutcome['blocked'],
+            repeatCount: $repeatOutcome['total_count'],
+        );
+    }
+
+    /**
+     * Apply the deterministic 3-in-30s repeat spam rule (idempotent across sync + async calls).
+     *
+     * @return array{warning: bool, blocked: bool, total_count: int, reason: ?string}
+     */
+    public function enforceRepeatSpamRule(
+        Comment $comment,
+        Stream $stream,
+        ?int $authorId,
+        ?int $repeatCount = null,
+    ): array {
+        if ($repeatCount === null) {
+            $repeatCount = app(CommentPreFilterService::class)->countRecentExactRepeats(
                 $stream,
                 $authorId,
-                'AI phát hiện bình luận giống nhau được gửi 3 lần; tự động chặn khỏi kênh.',
+                $comment->body,
+                beforeCommentId: $comment->id,
+                referenceTime: $comment->created_at ?? now(),
             );
         }
 
-        return new CommentModerationOutcome(
-            repeatSpamWarning: $repeatSpamWarning,
-            autoBlocked: false,
-            repeatSpamBlocked: $repeatSpamBlocked,
-            repeatCount: $repeatCount + 1,
-        );
+        $totalRepeatCount = $repeatCount + 1;
+        $warning = $repeatCount === 1;
+        if ($warning) {
+            $this->persistRepeatSpamWarning($comment, $totalRepeatCount);
+        }
+
+        $blocked = false;
+        $reason = null;
+        if ($authorId !== null && $repeatCount >= 2) {
+            $reason = sprintf(
+                'Phát hiện gửi lặp chính xác nội dung %d lần trong %d giây; tạm chặn %d phút.',
+                $totalRepeatCount,
+                CommentPreFilterService::REPEAT_WINDOW_SECONDS,
+                self::REPEAT_BLOCK_MINUTES,
+            );
+            $blocked = $this->applyAutomaticChannelBlock(
+                $comment,
+                $stream,
+                $authorId,
+                $reason,
+                expiresAt: now()->addMinutes(self::REPEAT_BLOCK_MINUTES),
+                metadata: [
+                    'source' => 'repeat_rule',
+                    'repeat_count' => $totalRepeatCount,
+                    'window_seconds' => CommentPreFilterService::REPEAT_WINDOW_SECONDS,
+                    'duration_minutes' => self::REPEAT_BLOCK_MINUTES,
+                ],
+            );
+        }
+
+        return [
+            'warning' => $warning,
+            'blocked' => $blocked,
+            'total_count' => $totalRepeatCount,
+            'reason' => $reason,
+        ];
     }
 
     private function applyAutomaticChannelBlock(
@@ -186,6 +236,8 @@ class CommentModerationService
         Stream $stream,
         int $authorId,
         string $reason,
+        ?\Carbon\CarbonInterface $expiresAt = null,
+        ?array $metadata = null,
     ): bool {
         $owner = $stream->owner()->first();
         $author = User::query()->find($authorId);
@@ -199,16 +251,32 @@ class CommentModerationService
             return false;
         }
 
-        return DB::transaction(function () use ($owner, $authorId, $comment, $reason): bool {
-            $inserted = DB::table('channel_blocks')->insertOrIgnore([
-                'streamer_id' => $owner->id,
-                'blocked_user_id' => $authorId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-            if ($inserted === 0) {
+        return DB::transaction(function () use ($owner, $authorId, $comment, $reason, $expiresAt, $metadata): bool {
+            $now = now();
+            $existingActive = DB::table('channel_blocks')
+                ->where('streamer_id', $owner->id)
+                ->where('blocked_user_id', $authorId)
+                ->where(function ($query) use ($now): void {
+                    $query->whereNull('expires_at')
+                        ->orWhere('expires_at', '>', $now);
+                })
+                ->exists();
+            if ($existingActive) {
                 return false;
             }
+
+            DB::table('channel_blocks')->updateOrInsert(
+                [
+                    'streamer_id' => $owner->id,
+                    'blocked_user_id' => $authorId,
+                ],
+                [
+                    'blocked_by_user_id' => null,
+                    'expires_at' => $expiresAt,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ],
+            );
 
             DB::table('channel_subscriptions')
                 ->where('streamer_id', $owner->id)
@@ -224,17 +292,30 @@ class CommentModerationService
                 'new_status' => $comment->status,
                 'old_reason' => null,
                 'new_reason' => $reason,
+                'metadata' => $metadata,
             ]);
 
             return true;
         });
     }
 
-    private function persistRepeatSpamWarning(Comment $comment): void
+    private function persistRepeatSpamWarning(Comment $comment, int $totalRepeatCount): void
     {
-        DB::transaction(function () use ($comment): void {
+        DB::transaction(function () use ($comment, $totalRepeatCount): void {
             $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+            $alreadyLogged = ModerationLog::query()
+                ->where('comment_id', $lockedComment->id)
+                ->where('action', 'repeat_spam_warning')
+                ->exists();
+            if ($alreadyLogged) {
+                return;
+            }
             $oldReason = $lockedComment->moderationLogs()->latest('id')->value('new_reason');
+            $reason = sprintf(
+                'Phát hiện gửi lặp chính xác nội dung %d lần trong %d giây; cảnh báo lần 1.',
+                $totalRepeatCount,
+                CommentPreFilterService::REPEAT_WINDOW_SECONDS,
+            );
 
             ModerationLog::create([
                 'comment_id' => $lockedComment->id,
@@ -244,7 +325,12 @@ class CommentModerationService
                 'old_status' => $lockedComment->status,
                 'new_status' => $lockedComment->status,
                 'old_reason' => $oldReason,
-                'new_reason' => 'AI phát hiện bình luận giống nhau được gửi lần thứ 2; cảnh báo lần 1.',
+                'new_reason' => $reason,
+                'metadata' => [
+                    'source' => 'repeat_rule',
+                    'repeat_count' => $totalRepeatCount,
+                    'window_seconds' => CommentPreFilterService::REPEAT_WINDOW_SECONDS,
+                ],
             ]);
         });
     }
@@ -390,17 +476,20 @@ class CommentModerationService
         array $metadata,
     ): void {
         DB::transaction(function () use ($comment, $status, $spamScore, $source, $action, $reason, $metadata): void {
-            Comment::query()->whereKey($comment->id)->update([
+            $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+            $oldStatus = $lockedComment->status;
+
+            $lockedComment->update([
                 'status' => $status,
                 'spam_score' => $spamScore,
                 'moderation_source' => $source,
             ]);
 
             ModerationLog::create([
-                'comment_id' => $comment->id,
+                'comment_id' => $lockedComment->id,
                 'actor_id' => null,
                 'action' => $action,
-                'old_status' => 'pending_review',
+                'old_status' => $oldStatus,
                 'new_status' => $status,
                 'old_reason' => null,
                 'new_reason' => $reason,

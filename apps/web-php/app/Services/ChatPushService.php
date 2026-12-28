@@ -83,6 +83,19 @@ class ChatPushService
         ]);
     }
 
+    public function publishUserBlocked(Stream $stream, int $userId, ?string $reason = null): void
+    {
+        $this->publish([
+            'event_id' => (string) Str::uuid(),
+            'stream_id' => (int) $stream->id,
+            'event' => 'user.blocked',
+            'visibility' => 'reviewers_or_author',
+            'author_id' => $userId,
+            'is_blocked' => true,
+            'reason' => $reason ?: 'Bạn đã bị chặn bình luận trên kênh này.',
+        ]);
+    }
+
     public function enabled(): bool
     {
         return filled(config('services.chat_push.internal_url'))

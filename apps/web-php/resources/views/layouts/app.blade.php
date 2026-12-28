@@ -56,9 +56,41 @@
                 <svg class="moon-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.1A8.4 8.4 0 0 1 8.9 3.8 8.5 8.5 0 1 0 20.2 15.1Z"/></svg>
                 <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
             </button>
-            <button class="icon-button notification-button" type="button" aria-label="Thông báo">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
-            </button>
+            @if (auth()->user()?->hasRole('admin'))
+                <div class="notification-menu">
+                    <button class="icon-button notification-button notification-toggle" type="button"
+                        aria-label="Thông báo báo cáo vi phạm" aria-expanded="false" aria-controls="notification-dropdown">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+                        @if (($adminReportCount ?? 0) > 0)
+                            <span class="notification-badge" aria-label="{{ $adminReportCount }} báo cáo vi phạm">{{ $adminReportCount > 99 ? '99+' : $adminReportCount }}</span>
+                        @endif
+                    </button>
+                    <div class="notification-dropdown" id="notification-dropdown" hidden>
+                        <div class="notification-dropdown-head">
+                            <strong>Báo cáo vi phạm</strong>
+                            <a href="{{ route('admin.statistics') }}#user-reports">Xem tất cả</a>
+                        </div>
+                        @forelse (($adminReports ?? collect()) as $report)
+                            @php
+                                $reportStream = $report->comment?->stream;
+                            @endphp
+                            <a class="notification-item" href="{{ $reportStream ? route('streams.show', $reportStream) : route('admin.statistics').'#user-reports' }}">
+                                <strong>{{ $report->actor?->name ?? 'Người dùng' }} báo vi phạm</strong>
+                                @if ($report->comment)
+                                    <span>“{{ \Illuminate\Support\Str::limit($report->comment->body, 70) }}”</span>
+                                @endif
+                                <small>{{ $report->new_reason ?: 'Người xem báo vi phạm bình luận.' }} · {{ $report->created_at?->diffForHumans() }}</small>
+                            </a>
+                        @empty
+                            <p class="notification-empty">Chưa có báo cáo vi phạm mới.</p>
+                        @endforelse
+                    </div>
+                </div>
+            @else
+                <button class="icon-button notification-button" type="button" aria-label="Thông báo">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+                </button>
+            @endif
             @auth
                 <div class="account-menu">
                     <button class="header-avatar account-toggle" type="button" aria-label="Mở menu tài khoản" aria-expanded="false" aria-controls="account-dropdown" title="{{ auth()->user()->name }}">
@@ -66,6 +98,7 @@
                     </button>
                     <div class="account-dropdown" id="account-dropdown" hidden>
                         <p class="account-name">{{ auth()->user()->name }}</p>
+                        <a href="{{ route('channels.show', auth()->user()) }}">Kênh của tôi</a>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
                             <button type="submit">Đăng xuất</button>
@@ -104,10 +137,10 @@
             <div class="sidebar-divider"></div>
             <p class="sidebar-heading">Bạn</p>
             @auth
-                <a href="{{ route('streams.index') }}?mine=1">
+                <a class="{{ request()->routeIs('channels.show') && request()->route('streamer')?->id === auth()->id() ? 'active' : '' }}" href="{{ route('channels.show', auth()->user()) }}">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/></svg><span>Kênh của bạn</span>
                 </a>
-                <a href="{{ route('streams.index') }}?mine=1">
+                <a href="{{ route('channels.show', ['streamer' => auth()->user(), 'tab' => 'home']) }}">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg><span>Phòng đã tạo</span>
                 </a>
                 @if (auth()->user()->hasRole('moderator'))

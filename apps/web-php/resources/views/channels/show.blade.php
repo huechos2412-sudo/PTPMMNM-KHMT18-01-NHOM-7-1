@@ -11,23 +11,31 @@
             <p>{{ number_format($streamer->subscribers_count) }} người đăng ký · {{ $isLive ? 'Đang trực tiếp' : 'Chưa phát trực tiếp' }}</p>
         </div>
         <div class="channel-profile-actions">
-            @if ($canManage || $isAdmin)
+            @if ($isOwner)
+                @can('create', \App\Models\Stream::class)
+                    <a class="button" href="{{ route('streams.create') }}">Phát trực tiếp</a>
+                @endcan
+            @endif
+            @can('manageBlocks', $streamer)
                 <a class="button button-quiet" href="{{ route('channels.blocks.index', $streamer) }}">Người dùng đã chặn</a>
-            @elseif (auth()->check())
-                @if ($isSubscribed)
-                    <form method="POST" action="{{ route('channels.unsubscribe', $streamer) }}">
-                        @csrf
-                        @method('DELETE')
-                        <button class="small-button" type="submit">Đã đăng ký</button>
-                    </form>
+            @endcan
+            @if (! $isOwner)
+                @if (auth()->check())
+                    @if ($isSubscribed)
+                        <form method="POST" action="{{ route('channels.unsubscribe', $streamer) }}">
+                            @csrf
+                            @method('DELETE')
+                            <button class="small-button" type="submit">Đã đăng ký</button>
+                        </form>
+                    @else
+                        <form method="POST" action="{{ route('channels.subscribe', $streamer) }}">
+                            @csrf
+                            <button class="button" type="submit">Đăng ký</button>
+                        </form>
+                    @endif
                 @else
-                    <form method="POST" action="{{ route('channels.subscribe', $streamer) }}">
-                        @csrf
-                        <button class="button" type="submit">Đăng ký</button>
-                    </form>
+                    <a class="button" href="{{ route('login') }}">Đăng ký</a>
                 @endif
-            @else
-                <a class="button" href="{{ route('login') }}">Đăng ký</a>
             @endif
         </div>
     </section>
@@ -37,6 +45,9 @@
         <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'live']) }}" @class(['active' => $tab === 'live'])>Trực tiếp</a>
         <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'videos']) }}" @class(['active' => $tab === 'videos'])>Video</a>
         <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'about']) }}" @class(['active' => $tab === 'about'])>Giới thiệu</a>
+        @can('manageBlocks', $streamer)
+            <a href="{{ route('channels.blocks.index', $streamer) }}">Người dùng bị chặn</a>
+        @endcan
     </nav>
 
     @if ($canManage)
@@ -76,13 +87,16 @@
                                 <a href="{{ route('streams.show', $stream) }}"><strong>{{ $stream->title }}</strong></a>
                             @endif
                             <span class="youtube-badge {{ $stream->is_live ? 'live' : 'offline' }}">
-                                {{ $deleted ? 'ĐÃ XÓA' : ($stream->visibility === 'hidden' ? 'ĐÃ ẨN' : ($stream->is_live ? 'TRỰC TIẾP' : 'OFFLINE')) }}
+                                {{ $deleted ? 'ĐÃ XÓA' : ($stream->visibility === 'hidden' ? 'ĐÃ ẨN' : ($stream->status === 'draft' ? 'NHÁP' : ($stream->is_live ? 'TRỰC TIẾP' : 'OFFLINE'))) }}
                             </span>
                         </div>
                         <p>{{ $stream->description ?: 'Video của kênh' }}</p>
-                        @if ($canManage || $isAdmin)
+                        @if ($isOwner || $canManage || $isAdmin)
                             <div class="channel-content-actions">
                                 @unless ($deleted)
+                                    @if ($isOwner && in_array($stream->status, ['draft', 'live'], true))
+                                        <a class="small-button" href="{{ route('streams.edit', $stream) }}">Quản lý phòng</a>
+                                    @endif
                                     @can('hide', $stream)
                                         @if ($stream->visibility === 'hidden')
                                             <form method="POST" action="{{ route('streams.publish', $stream) }}">

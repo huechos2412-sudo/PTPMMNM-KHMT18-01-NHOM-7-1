@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    getAvatarColor,
     getCommentMutationId,
     getExponentialBackoffDelay,
     getPollingDelay,
@@ -90,4 +91,11 @@ test('polling warning waits for two consecutive transient failures', () => {
     assert.equal(shouldShowPollingWarning(1), false);
     assert.equal(shouldShowPollingWarning(2), true);
     assert.equal(shouldShowPollingWarning(3), true);
+});
+
+test('avatar color is deterministic by user id and falls back cleanly for guests', () => {
+    assert.equal(getAvatarColor(4, 'Viewer One'), 'hsl(229 42% 38%)');
+    assert.equal(getAvatarColor(4, 'Renamed User'), 'hsl(229 42% 38%)');
+    assert.equal(getAvatarColor(null, 'Khách'), getAvatarColor(null, 'Khách'));
+    assert.match(getAvatarColor(null, 'Khách'), /^hsl\(\d+ 42% 38%\)$/);
 });
