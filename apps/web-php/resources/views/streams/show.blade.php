@@ -78,12 +78,28 @@
                 @if ($isImage)
                     <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
                 @elseif ($isLiveHls)
-                    <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}"
+                    <video class="video-player" autoplay controls playsinline preload="metadata" poster="{{ $posterUrl }}"
                         data-hls-url="{{ $sourceUrl }}"
                         data-stream-live="1"
                         data-fallback-url="{{ $posterUrl }}">
                         Trình phát không hỗ trợ video.
                     </video>
+                    <div class="live-player-controls" aria-label="Điều khiển phát trực tiếp">
+                        <button class="live-edge-button is-at-live" type="button"
+                            data-live-edge-button
+                            data-at-live="true"
+                            aria-label="Quay về trực tiếp">
+                            <span class="live-edge-dot" aria-hidden="true"></span>
+                            <span data-live-edge-label>Trực tiếp</span>
+                        </button>
+                        <button class="unmute-button" type="button"
+                            data-unmute-button
+                            hidden
+                            aria-label="Bật tiếng livestream">
+                            <span aria-hidden="true">🔇</span>
+                            <span>Bật tiếng</span>
+                        </button>
+                    </div>
                     <p class="player-status" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
                 @elseif ($hasVodVideo)
                     <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}">

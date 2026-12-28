@@ -3813,15 +3813,20 @@ class CorePlatformTest extends TestCase
 
             $this->get(route('streams.show', $stream))
                 ->assertOk()
-                ->assertSee('data-hls-url="'.$originalHls.'"', false);
+                ->assertSee('data-hls-url="'.$originalHls.'"', false)
+                ->assertSee('autoplay', false)
+                ->assertSee('data-live-edge-button', false)
+                ->assertSee('data-unmute-button', false);
 
-            // Reset stream to ended; Watch renders native MP4 VOD with no HLS retry hook.
+            // Reset stream to ended; Watch renders native MP4 VOD with no HLS retry hook or live-edge controls.
             $this->artisan('streams:reset-live', ['--path' => 'live/stream-'.$stream->id])
                 ->assertSuccessful();
 
             $this->get(route('streams.show', $stream))
                 ->assertOk()
                 ->assertDontSee('data-hls-url', false)
+                ->assertDontSee('data-live-edge-button', false)
+                ->assertDontSee('data-unmute-button', false)
                 ->assertSee($expectedUrl, false)
                 ->assertSee('type="video/mp4"', false)
                 ->assertSee('Bản ghi (MP4)');

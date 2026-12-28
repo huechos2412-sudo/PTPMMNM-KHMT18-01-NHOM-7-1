@@ -3,6 +3,7 @@ import './bootstrap';
 const RETRY_DELAYS_MS = [2000, 2000, 3000, 3000, 4000, 5000];
 const PROBE_TIMEOUT_MS = 2500;
 const MAX_RECOVERY_ATTEMPTS = 1;
+const LIVE_EDGE_THRESHOLD_SEC = 6;
 
 function describeHlsError(data) {
     const type = data?.type || 'unknown';
@@ -146,6 +147,9 @@ function attachHlsPlayer(player) {
 
     const status = player.parentElement?.querySelector('[data-player-status]')
         || document.querySelector('[data-player-status]');
+    const liveEdgeButton = player.parentElement?.querySelector('[data-live-edge-button]') || null;
+    const liveEdgeLabel = liveEdgeButton?.querySelector('[data-live-edge-label]') || null;
+    const unmuteButton = player.parentElement?.querySelector('[data-unmute-button]') || null;
     const isPreview = player.dataset.hlsPreview === '1';
     const fallbackUrl = (player.dataset.fallbackUrl || '').trim();
 
@@ -161,14 +165,84 @@ function attachHlsPlayer(player) {
     let networkRecoveryAttempts = 0;
     let mediaRecoveryAttempts = 0;
     let nativeListenersBound = false;
+    let liveUiListenersBound = false;
     let lastNativeUrl = source;
     let isDisposed = false;
     let sessionId = 0;
+    let autoplayMutedFallback = false;
 
     const setStatus = (message, visible = true) => {
         if (!status) return;
         status.hidden = !visible;
         if (visible && message) status.textContent = message;
+    };
+
+    const setUnmuteVisible = (visible) => {
+        if (!unmuteButton || isPreview) return;
+        unmuteButton.hidden = !visible;
+    };
+
+    const syncUnmuteVisibility = () => {
+        if (!unmuteButton || isPreview) return;
+        if (!player.muted && !player.paused && player.volume > 0) {
+            autoplayMutedFallback = false;
+            setUnmuteVisible(false);
+        } else if (player.muted && (autoplayMutedFallback || !player.paused)) {
+            setUnmuteVisible(true);
+        }
+    };
+
+    const getLiveEdgePosition = () => {
+        if (hlsInstance) {
+            const syncPos = Number(hlsInstance.liveSyncPosition);
+            if (Number.isFinite(syncPos) && syncPos > 0) {
+                return syncPos;
+            }
+        }
+        try {
+            if (player.seekable && player.seekable.length > 0) {
+                const end = player.seekable.end(player.seekable.length - 1);
+                if (Number.isFinite(end) && end > 0) {
+                    return Math.max(0, end - 0.5);
+                }
+            }
+        } catch {
+            // Ignore transient range access errors.
+        }
+        try {
+            if (player.buffered && player.buffered.length > 0) {
+                const end = player.buffered.end(player.buffered.length - 1);
+                if (Number.isFinite(end) && end > 0) {
+                    return Math.max(0, end - 0.5);
+                }
+            }
+        } catch {
+            // Ignore transient range access errors.
+        }
+        return null;
+    };
+
+    const updateLiveEdgeState = () => {
+        if (!liveEdgeButton || isPreview || !isLive) return;
+        const edge = getLiveEdgePosition();
+        const behindSec = edge !== null ? Math.max(0, edge - player.currentTime) : 0;
+        const atLive = !player.paused && (edge === null || behindSec <= LIVE_EDGE_THRESHOLD_SEC);
+
+        liveEdgeButton.dataset.atLive = atLive ? 'true' : 'false';
+        liveEdgeButton.classList.toggle('is-at-live', atLive);
+        liveEdgeButton.classList.toggle('is-behind-live', !atLive);
+
+        if (atLive) {
+            if (liveEdgeLabel) liveEdgeLabel.textContent = 'Trực tiếp';
+            liveEdgeButton.setAttribute('aria-label', 'Đang xem trực tiếp');
+            liveEdgeButton.removeAttribute('title');
+        } else {
+            const roundedDelay = Math.round(behindSec);
+            const text = roundedDelay > 0 ? `Về trực tiếp · trễ ${roundedDelay}s` : 'Về trực tiếp';
+            if (liveEdgeLabel) liveEdgeLabel.textContent = text;
+            liveEdgeButton.setAttribute('aria-label', text);
+            liveEdgeButton.title = 'Bấm để nhảy về mốc trực tiếp mới nhất';
+        }
     };
 
     const ensurePoster = () => {
@@ -215,9 +289,117 @@ function attachHlsPlayer(player) {
         if (forceMuted || isPreview) {
             player.muted = true;
             player.playsInline = true;
+            player.play()
+                .then(() => {
+                    if (!isPreview) {
+                        syncUnmuteVisibility();
+                        updateLiveEdgeState();
+                    }
+                })
+                .catch((err) => {
+                    console.debug('[LiveGuard HLS] Muted autoplay/play deferred by browser', err?.message || err);
+                });
+            return;
         }
-        player.play().catch((err) => {
-            console.debug('[LiveGuard HLS] Autoplay/play deferred by browser', err?.message || err);
+
+        // Watch page live autoplay: try unmuted first; if blocked by browser policy, fall back to muted.
+        player.playsInline = true;
+        player.play()
+            .then(() => {
+                syncUnmuteVisibility();
+                updateLiveEdgeState();
+            })
+            .catch((err) => {
+                const isPolicyBlock = err?.name === 'NotAllowedError';
+                console.debug('[LiveGuard HLS] Unmuted autoplay rejected; checking fallback', {
+                    name: err?.name,
+                    message: err?.message || err,
+                });
+                if (!isPolicyBlock) {
+                    syncUnmuteVisibility();
+                    return;
+                }
+                autoplayMutedFallback = true;
+                player.muted = true;
+                setUnmuteVisible(true);
+                player.play()
+                    .then(() => {
+                        syncUnmuteVisibility();
+                        updateLiveEdgeState();
+                    })
+                    .catch((mutedErr) => {
+                        console.debug('[LiveGuard HLS] Muted fallback autoplay also deferred', mutedErr?.message || mutedErr);
+                    });
+            });
+    };
+
+    const jumpToLiveEdge = () => {
+        if (isDisposed || !isLive || !source) return;
+
+        if (!hlsInstance && !(player.canPlayType('application/vnd.apple.mpegurl') !== '' && player.currentSrc)) {
+            const currentSession = resetSession();
+            retryAttempt = 0;
+            probeAndConnect(currentSession);
+            return;
+        }
+
+        if (hlsInstance) {
+            try {
+                hlsInstance.startLoad();
+            } catch {
+                // Continue seeking to best available live edge.
+            }
+        }
+
+        const edge = getLiveEdgePosition();
+        if (edge !== null) {
+            try {
+                player.currentTime = edge;
+            } catch {
+                // Some browsers briefly throw before metadata is ready.
+            }
+        }
+
+        attemptPlay(autoplayMutedFallback || player.muted);
+        updateLiveEdgeState();
+    };
+
+    const bindLiveUiListeners = () => {
+        if (liveUiListenersBound || isPreview) return;
+        liveUiListenersBound = true;
+
+        ['timeupdate', 'pause', 'playing', 'seeking', 'seeked'].forEach((eventName) => {
+            player.addEventListener(eventName, updateLiveEdgeState);
+        });
+        ['volumechange', 'playing', 'pause'].forEach((eventName) => {
+            player.addEventListener(eventName, syncUnmuteVisibility);
+        });
+
+        liveEdgeButton?.addEventListener('click', jumpToLiveEdge);
+
+        unmuteButton?.addEventListener('click', () => {
+            player.muted = false;
+            if (player.volume === 0) {
+                player.volume = 1;
+            }
+            const playPromise = player.play();
+            if (playPromise && typeof playPromise.then === 'function') {
+                playPromise
+                    .then(() => {
+                        // Only hide the Unmute button when actually unmuted and playing.
+                        if (!player.muted && !player.paused && player.volume > 0) {
+                            autoplayMutedFallback = false;
+                            setUnmuteVisible(false);
+                        }
+                    })
+                    .catch((err) => {
+                        console.warn('[LiveGuard HLS] Failed to play after unmute; keeping button visible', err?.message || err);
+                        setUnmuteVisible(true);
+                    });
+            } else if (!player.muted && !player.paused && player.volume > 0) {
+                autoplayMutedFallback = false;
+                setUnmuteVisible(false);
+            }
         });
     };
 
@@ -268,7 +450,8 @@ function attachHlsPlayer(player) {
             networkRecoveryAttempts = 0;
             mediaRecoveryAttempts = 0;
             setStatus('', false);
-            if (isPreview) attemptPlay(true);
+            attemptPlay(isPreview);
+            updateLiveEdgeState();
         });
         player.addEventListener('error', () => {
             if (isDisposed || !isLive || !source) return;
@@ -316,7 +499,8 @@ function attachHlsPlayer(player) {
             networkRecoveryAttempts = 0;
             mediaRecoveryAttempts = 0;
             setStatus('', false);
-            if (isPreview) attemptPlay(true);
+            attemptPlay(isPreview);
+            updateLiveEdgeState();
         });
 
         hls.on(Hls.Events.FRAG_BUFFERED, () => {
@@ -325,6 +509,7 @@ function attachHlsPlayer(player) {
             networkRecoveryAttempts = 0;
             mediaRecoveryAttempts = 0;
             setStatus('', false);
+            updateLiveEdgeState();
         });
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -507,6 +692,7 @@ function attachHlsPlayer(player) {
 
     try {
         ensurePoster();
+        bindLiveUiListeners();
         if (isPreview) {
             player.muted = true;
             player.playsInline = true;
