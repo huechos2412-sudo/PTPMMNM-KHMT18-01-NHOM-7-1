@@ -15,9 +15,16 @@ class BackendPool:
         self._active = [0 for _ in ports]
         self._lock = threading.Lock()
 
-    def acquire(self) -> int:
+    def acquire(self, excluded: set[int] | None = None) -> int | None:
         with self._lock:
-            index = min(range(len(self._ports)), key=self._active.__getitem__)
+            available = [
+                index
+                for index, port in enumerate(self._ports)
+                if excluded is None or port not in excluded
+            ]
+            if not available:
+                return None
+            index = min(available, key=self._active.__getitem__)
             self._active[index] += 1
             return self._ports[index]
 
@@ -64,8 +71,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
         headers["X-Forwarded-Proto"] = "http"
 
         pool: BackendPool = self.server.backend_pool
-        port = pool.acquire()
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         request_path = urlsplit(self.path).path
         is_static_asset = request_path.startswith("/js/") or request_path.startswith("/css/")
         public_root = Path(__file__).resolve().parent.parent / "apps" / "web-php" / "public"
@@ -75,33 +80,50 @@ class ProxyHandler(BaseHTTPRequestHandler):
             and asset_path.is_relative_to(public_root)
             and asset_path.is_file()
         )
-        try:
-            connection.request(self.command, self.path, body=body, headers=headers)
-            response = connection.getresponse()
-            self.send_response(response.status, response.reason)
-            for key, value in response.getheaders():
-                if key.lower() not in {"connection", "transfer-encoding"} and not (
-                    static_asset_exists
-                    and key.lower() in {"cache-control", "expires", "last-modified"}
-                ):
-                    self.send_header(key, value)
-            if static_asset_exists:
-                self.send_header("Cache-Control", "no-cache, must-revalidate")
-                self.send_header("Last-Modified", formatdate(asset_path.stat().st_mtime, usegmt=True))
-            self.send_header("Connection", "close")
-            self.end_headers()
-            if self.command != "HEAD":
-                while True:
-                    chunk = response.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-            self.close_connection = True
-        except (OSError, http.client.HTTPException):
-            self.send_error(502, "Laravel backend unavailable")
-        finally:
-            connection.close()
-            pool.release(port)
+
+        unavailable_ports: set[int] = set()
+        while True:
+            port = pool.acquire(unavailable_ports)
+            if port is None:
+                self.send_error(502, "Laravel backend unavailable")
+                return
+
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            try:
+                connection.request(self.command, self.path, body=body, headers=headers)
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException):
+                unavailable_ports.add(port)
+                connection.close()
+                pool.release(port)
+                continue
+
+            try:
+                self.send_response(response.status, response.reason)
+                for key, value in response.getheaders():
+                    if key.lower() not in {"connection", "transfer-encoding"} and not (
+                        static_asset_exists
+                        and key.lower() in {"cache-control", "expires", "last-modified"}
+                    ):
+                        self.send_header(key, value)
+                if static_asset_exists:
+                    self.send_header("Cache-Control", "no-cache, must-revalidate")
+                    self.send_header("Last-Modified", formatdate(asset_path.stat().st_mtime, usegmt=True))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if self.command != "HEAD":
+                    while True:
+                        chunk = response.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                self.close_connection = True
+            except (OSError, http.client.HTTPException):
+                self.close_connection = True
+            finally:
+                connection.close()
+                pool.release(port)
+            return
 
     def log_message(self, format_string: str, *args: object) -> None:
         return
