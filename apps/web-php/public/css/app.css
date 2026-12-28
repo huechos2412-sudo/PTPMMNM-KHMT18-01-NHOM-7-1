@@ -3,51 +3,67 @@
     font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     font-synthesis: none;
     font-optical-sizing: auto;
-    --bg: #0f0f0f;
-    --surface: #181818;
-    --surface-raised: #212121;
-    --surface-soft: #272727;
-    --text: #f1f1f1;
-    --text-muted: #aaa;
-    --text-faint: #777;
-    --line: #303030;
-    --line-soft: #272727;
-    --accent: #3ea6ff;
-    --accent-strong: #065fd4;
-    --accent-soft: rgb(62 166 255 / 13%);
-    --danger: #ff6b73;
-    --danger-soft: rgb(255 107 115 / 13%);
+    --bg-main: #090B1A;
+    --bg-sidebar: #0F1228;
+    --bg-card: #151832;
+    --primary: #8B5CF6;
+    --secondary: #2563EB;
+    --accent-pink: #EC4899;
+    --live: #EF4444;
+    --text-main: #FFFFFF;
+    --bg: var(--bg-main);
+    --surface: var(--bg-sidebar);
+    --surface-raised: var(--bg-card);
+    --surface-soft: #1E2244;
+    --text: var(--text-main);
+    --text-muted: #A5AEC5;
+    --text-faint: #7882A3;
+    --line: #262B4D;
+    --line-soft: #1B2040;
+    --accent: #8B5CF6;
+    --accent-strong: #6366F1;
+    --accent-soft: rgb(139 92 246 / 16%);
+    --danger: #EF4444;
+    --danger-soft: rgb(239 68 68 / 15%);
     --success: #3dc98a;
     --success-soft: rgb(61 201 138 / 13%);
     --warning: #f5bb55;
     --warning-soft: rgb(245 187 85 / 13%);
-    --brand-play: #0f0f0f;
-    --shadow: 0 16px 42px rgb(0 0 0 / 25%);
-    --radius: 12px;
+    --brand-play: #090B1A;
+    --shadow: 0 18px 46px rgb(4 6 18 / 48%);
+    --radius: 14px;
 }
 
 :root[data-theme="light"] {
     color-scheme: light;
-    --bg: #f8f8f8;
-    --surface: #fff;
-    --surface-raised: #f2f2f2;
-    --surface-soft: #e9e9e9;
-    --text: #0f0f0f;
-    --text-muted: #606060;
-    --text-faint: #777;
-    --line: #e5e5e5;
-    --line-soft: #efefef;
-    --accent: #065fd4;
-    --accent-strong: #065fd4;
-    --accent-soft: rgb(6 95 212 / 9%);
-    --danger: #c62837;
-    --danger-soft: rgb(198 40 55 / 9%);
+    --bg-main: #f5f6fc;
+    --bg-sidebar: #ffffff;
+    --bg-card: #ffffff;
+    --primary: #7c3aed;
+    --secondary: #2563EB;
+    --accent-pink: #db2777;
+    --live: #EF4444;
+    --text-main: #0f172a;
+    --bg: var(--bg-main);
+    --surface: var(--bg-sidebar);
+    --surface-raised: #eef0fa;
+    --surface-soft: #e3e6f6;
+    --text: var(--text-main);
+    --text-muted: #4b5563;
+    --text-faint: #6b7280;
+    --line: #dde1f0;
+    --line-soft: #eaedf7;
+    --accent: #7c3aed;
+    --accent-strong: #4f46e5;
+    --accent-soft: rgb(124 58 237 / 10%);
+    --danger: #dc2626;
+    --danger-soft: rgb(220 38 38 / 10%);
     --success: #188452;
     --success-soft: rgb(24 132 82 / 9%);
     --warning: #9a6500;
     --warning-soft: rgb(154 101 0 / 10%);
     --brand-play: #fff;
-    --shadow: 0 16px 42px rgb(0 0 0 / 10%);
+    --shadow: 0 14px 36px rgb(15 23 42 / 9%);
 }
 
 * { box-sizing: border-box; }
@@ -2051,4 +2067,212 @@ body.sidebar-mobile-open {
     .channel-line {
         gap: 6px 8px;
     }
+}
+
+/* =========================================================================
+   Neon Indigo/Violet Dark Theme Override
+   ========================================================================= */
+body {
+    background: var(--bg-main);
+    color: var(--text-main);
+}
+
+.yt-header {
+    background: color-mix(in srgb, var(--bg-sidebar) 92%, transparent);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.yt-sidebar {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--line-soft);
+}
+
+.sidebar-nav > a.active,
+.sidebar-channel.active {
+    background: linear-gradient(135deg, rgb(139 92 246 / 22%), rgb(37 99 235 / 14%));
+    border: 1px solid rgb(139 92 246 / 32%);
+    color: var(--text-main);
+}
+
+.yt-search input {
+    background: var(--bg-card);
+    border-color: var(--line);
+}
+.yt-search input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgb(139 92 246 / 22%);
+    outline: 0;
+}
+.yt-search button {
+    background: var(--surface-soft) !important;
+    border-color: var(--line) !important;
+}
+.yt-search button:hover {
+    background: linear-gradient(135deg, var(--primary), var(--secondary)) !important;
+    color: #fff !important;
+}
+
+.chip-bar {
+    background: color-mix(in srgb, var(--bg-main) 92%, transparent);
+    backdrop-filter: blur(10px);
+}
+
+/* Active category chips & Create CTA gradient */
+.chip-bar .filter-chip.active,
+.chip-bar .filter-chip.active:hover,
+.create-button,
+.comment-input-row .comment-submit {
+    background: linear-gradient(135deg, #8B5CF6, #6366F1) !important;
+    border-color: transparent !important;
+    box-shadow: 0 4px 16px rgb(139 92 246 / 32%);
+    color: #fff !important;
+}
+.create-button:hover,
+.comment-input-row .comment-submit:hover {
+    filter: brightness(1.08);
+}
+
+.category.active,
+.btn-create {
+    background: linear-gradient(135deg, #8B5CF6, #6366F1);
+    color: #fff;
+}
+
+/* Cards */
+.stream-card,
+.youtube-stream-card,
+.youtube-search-card,
+.channel-content-card {
+    background: var(--bg-card);
+    border: 1px solid var(--line-soft);
+    border-radius: 14px;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.youtube-stream-card,
+.channel-content-card {
+    overflow: hidden;
+    padding: 0 0 12px;
+}
+.youtube-stream-card .youtube-thumbnail,
+.channel-content-card .channel-content-thumbnail {
+    border: 0;
+    border-radius: 13px 13px 0 0;
+    box-shadow: none;
+}
+.youtube-stream-card .youtube-card-meta,
+.channel-content-card .channel-content-details {
+    padding: 12px 12px 0;
+}
+.youtube-search-card {
+    padding: 12px;
+}
+
+.stream-card:hover,
+.youtube-stream-card:hover,
+.youtube-search-card:hover,
+.channel-content-card:hover {
+    border-color: var(--primary);
+    box-shadow: 0 0 18px #8B5CF633, 0 10px 26px rgb(0 0 0 / 26%);
+    transform: translateY(-2px);
+}
+.youtube-stream-card:hover .youtube-thumbnail,
+.channel-content-card:hover .channel-content-thumbnail {
+    border-radius: 13px 13px 0 0;
+    box-shadow: none;
+}
+
+/* Live badges */
+.live-badge,
+.youtube-badge.live,
+.live-pill.is-live,
+.studio-live-button {
+    background: var(--live) !important;
+    color: #fff !important;
+}
+.live-pill.is-live {
+    box-shadow: 0 0 12px rgb(239 68 68 / 38%);
+}
+.live-dot {
+    background: var(--live);
+    box-shadow: 0 0 0 2px rgb(239 68 68 / 28%);
+}
+.filter-live-count,
+.stat-live-viewers {
+    color: var(--live);
+}
+
+/* Subtle accent harmony */
+.card-category-pill {
+    background: rgb(139 92 246 / 14%);
+    border-color: rgb(139 92 246 / 30%);
+    color: #c4b5fd;
+}
+:root[data-theme="light"] .card-category-pill {
+    background: rgb(124 58 237 / 10%);
+    border-color: rgb(124 58 237 / 24%);
+    color: #6d28d9;
+}
+.watch-tab[aria-selected="true"]::after {
+    background: linear-gradient(90deg, var(--primary), var(--accent-pink));
+}
+.chat-panel,
+.threshold-panel,
+.overview-card,
+.moderation-panel,
+.studio-details,
+.media-source-picker,
+.obs-credentials-card {
+    background: var(--bg-card);
+    border-color: var(--line);
+}
+.channel-banner {
+    background: linear-gradient(120deg, #1E1B4B, #5B21B6 48%, #2563EB 82%, #EC4899);
+}
+.yt-brand-mark {
+    background: linear-gradient(135deg, var(--live), var(--accent-pink));
+}
+.thumb-play-overlay {
+    background: linear-gradient(135deg, rgb(139 92 246 / 94%), rgb(236 72 153 / 90%));
+}
+.filter-sort-select {
+    background: var(--bg-card);
+    border-color: var(--line);
+}
+.filter-sort-select:focus-visible {
+    border-color: var(--primary);
+    outline: 2px solid rgb(139 92 246 / 35%);
+}
+.chat-search,
+.comment-form textarea {
+    background: var(--bg-main);
+    border-color: var(--line);
+}
+.chat-search:focus,
+.comment-form textarea:focus {
+    border-color: var(--primary);
+    outline: 0;
+}
+.header-avatar {
+    background: linear-gradient(135deg, var(--primary), var(--secondary));
+}
+.channel-subscribe-cta:not(.is-subscribed) {
+    background: linear-gradient(135deg, #8B5CF6, #6366F1);
+    color: #fff;
+}
+.channel-subscribe-cta:not(.is-subscribed):hover {
+    filter: brightness(1.08);
+    color: #fff;
+}
+.login-button {
+    border-color: rgb(139 92 246 / 55%);
+    color: #c4b5fd !important;
+}
+.login-button:hover {
+    background: rgb(139 92 246 / 16%);
+    text-decoration: none;
+}
+:root[data-theme="light"] .login-button {
+    color: #6d28d9 !important;
 }
