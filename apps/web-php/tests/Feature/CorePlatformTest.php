@@ -3842,5 +3842,22 @@ class CorePlatformTest extends TestCase
             'action' => 'auto_delete',
             'new_status' => 'hidden',
         ]);
+
+        $viewer2 = User::factory()->create(['role' => 'viewer']);
+        $this->actingAs($viewer2)
+            ->withHeader('Idempotency-Key', 'bare-link-auto-ban-1')
+            ->postJson(route('streams.comments.store', $stream), [
+                'body' => 'bet88.ph/',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true);
+
+        $this->assertTrue(Comment::withTrashed()->where('idempotency_key', 'bare-link-auto-ban-1')->firstOrFail()->trashed());
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer2->id,
+            'expires_at' => null,
+        ]);
     }
 }

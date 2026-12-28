@@ -359,7 +359,7 @@ class CommentModerationService
 
     public function containsLink(string $body): bool
     {
-        return preg_match('/https?:\/\/[^\s]+|www\.[^\s]+/iu', $body) === 1;
+        return CommentPreFilterService::containsLink($body);
     }
 
     /**

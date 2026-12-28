@@ -644,6 +644,34 @@ class LocalModerationTests(TestCase):
         any_link = main.analyze_links("Xem lịch học https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", "allow")
         self.assertEqual(any_link["risk_score"], 0.92)
 
+    def test_bare_and_obfuscated_domains_are_detected_without_false_positives(self):
+        bare_links = (
+            "bet88.net",
+            "bet88.ph/",
+            "bit.ly/3abc",
+            "t.me/keonhacai",
+            "bet88(.)net",
+            "bet88 [dot] com",
+            "192.168.1.50/login",
+        )
+        for text in bare_links:
+            with self.subTest(link=text):
+                analysis = main.analyze_links(text, "allow")
+                self.assertGreaterEqual(analysis["count"], 1)
+                self.assertGreaterEqual(analysis["risk_score"], 0.92)
+
+        not_links = (
+            "n.g.u",
+            "Điểm 8.5 nhé",
+            "Chào bạn.Hôm nay vui quá",
+            "Liên hệ a@gmail.com",
+            "v1.0.2",
+        )
+        for text in not_links:
+            with self.subTest(not_link=text):
+                analysis = main.analyze_links(text, "allow")
+                self.assertEqual(analysis["count"], 0)
+
     def test_benign_dot_fire_phrase_is_not_flagged_as_abuse(self):
         score, _ = main.vietnamese_abuse_score("Trời lạnh quá nên tụi mình đốt lửa sưởi ấm.")
         self.assertEqual(score, 0.0)

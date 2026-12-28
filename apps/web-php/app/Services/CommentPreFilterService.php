@@ -10,6 +10,47 @@ class CommentPreFilterService
     public const REPEAT_WINDOW_SECONDS = 30;
 
     /**
+     * Match full URLs (http/https/www), bare domains with common/risky TLDs
+     * (e.g. bet88.net, bet88.ph/, t.me/abc, bit.ly/xyz), and bare IPv4 links.
+     */
+    public const LINK_PATTERN = '/(?:'
+        .'https?:\/\/[^\s]+|'
+        .'www\.[^\s]+|'
+        .'(?<![\p{L}\p{N}@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+'
+        .'(?:com\.vn|net\.vn|org\.vn|edu\.vn|gov\.vn|co\.uk|com\.ph|'
+        .'com|net|org|info|biz|edu|gov|vn|ph|cc|tv|io|me|ly|co|gg|ai|app|dev|'
+        .'site|online|store|shop|club|vip|bet|xyz|top|click|icu|work|loan|buzz|'
+        .'casino|live|pro|win|fun|us|uk|ru|cn|jp|kr|sg|th|id|tw|hk|my|la|kh|'
+        .'tk|ml|ga|cf|gq|zip|mov|link|page|to|gd|gy|at|gl|is|be|ws|su|pw|one|'
+        .'asia|tech|game|games|news|blog|media|cloud|world|today|plus|zone|'
+        .'team|gold|cash|money|play|slots|poker|space|website|press|host|fans|'
+        .'ink|art|bar|pub|bio|run|lol|wtf|lat|bond|cfd|sbs|cyou|monster|rest|'
+        .'quest|fit|pics|mom|cam|sex|xxx|adult|porn)'
+        .'(?::\d{1,5})?(?:[\/?#][^\s]*)?(?![\p{L}\p{N}-])|'
+        .'(?<![\p{L}\p{N}.])(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?:\/[^\s]*)?(?![\d.])'
+        .')/iu';
+
+    public static function countLinks(string $body): int
+    {
+        $normalized = self::normalizeObfuscatedLinkText($body);
+
+        return preg_match_all(self::LINK_PATTERN, $normalized) ?: 0;
+    }
+
+    public static function containsLink(string $body): bool
+    {
+        return self::countLinks($body) >= 1;
+    }
+
+    public static function normalizeObfuscatedLinkText(string $body): string
+    {
+        $normalized = preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $body) ?? $body;
+        $normalized = preg_replace('/\s*(?:\(\s*(?:\.|dot|chấm)\s*\)|\[\s*(?:\.|dot|chấm)\s*\]|\{\s*(?:\.|dot|chấm)\s*\})\s*/iu', '.', $normalized) ?? $normalized;
+
+        return $normalized;
+    }
+
+    /**
      * Conservative local keyword/phrase signals that warrant holding a comment
      * in pending_review until async AI moderation evaluates it.
      * Never used to auto-hide or auto-ban directly.
@@ -99,7 +140,7 @@ class CommentPreFilterService
             $reasons[] = 'repeat_comment';
         }
 
-        $linkCount = preg_match_all('/https?:\/\/[^\s]+|www\.[^\s]+/iu', $body) ?: 0;
+        $linkCount = self::countLinks($body);
         if ($linkCount >= 1) {
             $reasons[] = $linkCount >= 2 ? 'multiple_links' : 'link_detected';
         }

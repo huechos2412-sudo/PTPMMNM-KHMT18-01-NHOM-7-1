@@ -20,7 +20,29 @@ from pydantic import BaseModel, Field, field_validator
 logger = logging.getLogger("moderation")
 model_ready = False
 
-URL_PATTERN = re.compile(r"https?://[^\s]+|www\.[^\s]+", re.IGNORECASE)
+BARE_LINK_OBFUSCATION_PATTERN = re.compile(
+    r"\s*(?:\(\s*(?:\.|dot|chấm)\s*\)|\[\s*(?:\.|dot|chấm)\s*\]|\{\s*(?:\.|dot|chấm)\s*\})\s*",
+    re.IGNORECASE,
+)
+URL_PATTERN = re.compile(
+    r"(?:"
+    r"https?://[^\s]+|"
+    r"www\.[^\s]+|"
+    r"(?<![A-Za-z0-9@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"(?:com\.vn|net\.vn|org\.vn|edu\.vn|gov\.vn|co\.uk|com\.ph|"
+    r"com|net|org|info|biz|edu|gov|vn|ph|cc|tv|io|me|ly|co|gg|ai|app|dev|"
+    r"site|online|store|shop|club|vip|bet|xyz|top|click|icu|work|loan|buzz|"
+    r"casino|live|pro|win|fun|us|uk|ru|cn|jp|kr|sg|th|id|tw|hk|my|la|kh|"
+    r"tk|ml|ga|cf|gq|zip|mov|link|page|to|gd|gy|at|gl|is|be|ws|su|pw|one|"
+    r"asia|tech|game|games|news|blog|media|cloud|world|today|plus|zone|"
+    r"team|gold|cash|money|play|slots|poker|space|website|press|host|fans|"
+    r"ink|art|bar|pub|bio|run|lol|wtf|lat|bond|cfd|sbs|cyou|monster|rest|"
+    r"quest|fit|pics|mom|cam|sex|xxx|adult|porn)"
+    r"(?::\d{1,5})?(?:[/?#][^\s]*)?(?![A-Za-z0-9-])|"
+    r"(?<![A-Za-z0-9.])(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?:/[^\s]*)?(?![\d.])"
+    r")",
+    re.IGNORECASE,
+)
 WORD_PATTERN = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
@@ -392,8 +414,14 @@ def _is_trusted_domain(host: str) -> bool:
     return False
 
 
+def extract_links(text: str) -> list[str]:
+    cleaned = ZERO_WIDTH_PATTERN.sub("", text)
+    cleaned = BARE_LINK_OBFUSCATION_PATTERN.sub(".", cleaned)
+    return URL_PATTERN.findall(cleaned)
+
+
 def analyze_links(text: str, link_policy: str = "allow") -> dict[str, object]:
-    raw_links = URL_PATTERN.findall(text)
+    raw_links = extract_links(text)
     if not raw_links:
         return {"count": 0, "risk_score": 0.0, "reasons": [], "flags": [], "hosts": []}
 
