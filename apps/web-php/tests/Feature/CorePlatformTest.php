@@ -905,18 +905,20 @@ class CorePlatformTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('comment', null)
             ->assertJsonPath('auto_blocked', true)
-            ->assertJsonPath('message', 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.');
+            ->assertJsonPath('message', 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.');
 
         $this->assertDatabaseHas('channel_blocks', [
             'streamer_id' => $streamer->id,
             'blocked_user_id' => $viewer->id,
+            'expires_at' => null,
         ]);
         $this->assertDatabaseMissing('channel_subscriptions', [
             'streamer_id' => $streamer->id,
             'subscriber_id' => $viewer->id,
         ]);
-        $blockedComment = Comment::where('idempotency_key', 'auto-ban-severe')->firstOrFail();
+        $blockedComment = Comment::withTrashed()->where('idempotency_key', 'auto-ban-severe')->firstOrFail();
         $this->assertSame('hidden', $blockedComment->status);
+        $this->assertTrue($blockedComment->trashed());
         $this->assertSame('ai', $blockedComment->moderation_source);
         $autoBanLog = $blockedComment->moderationLogs()->firstOrFail();
         $this->assertSame('auto_ban_triggered', $autoBanLog->action);
@@ -1062,7 +1064,7 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('spam_warning', true)
             ->assertJsonPath('repeat_count', 2)
             ->assertJsonPath('auto_blocked', false)
-            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ tạm chặn 10 phút.');
+            ->assertJsonPath('message', 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ xóa bình luận và cấm vĩnh viễn khỏi kênh.');
 
         $this->withHeader('Idempotency-Key', 'repeat-3')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'hello'])
@@ -1071,19 +1073,18 @@ class CorePlatformTest extends TestCase
             ->assertJsonPath('spam_warning', false)
             ->assertJsonPath('repeat_count', 3)
             ->assertJsonPath('auto_blocked', true)
-            ->assertJsonPath('message', 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Tài khoản tạm bị chặn 10 phút trên kênh này.');
+            ->assertJsonPath('message', 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Bình luận spam đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.');
 
         $block = DB::table('channel_blocks')
             ->where('streamer_id', $streamer->id)
             ->where('blocked_user_id', $viewer->id)
             ->first();
         $this->assertNotNull($block);
-        $this->assertNotNull($block->expires_at);
-        $expiresUtc = \Carbon\Carbon::parse($block->expires_at, 'UTC');
-        $minutesUntilExpiry = now()->diffInSeconds($expiresUtc, false) / 60;
-        $this->assertGreaterThan(8.5, $minutesUntilExpiry);
-        $this->assertLessThanOrEqual(10.5, $minutesUntilExpiry);
-        $expectedVnExpiry = $expiresUtc->copy()->setTimezone('Asia/Ho_Chi_Minh')->format('H:i d/m');
+        $this->assertNull($block->expires_at);
+
+        foreach (['repeat-1', 'repeat-2', 'repeat-3'] as $repeatKey) {
+            $this->assertTrue(Comment::withTrashed()->where('idempotency_key', $repeatKey)->firstOrFail()->trashed());
+        }
 
         $this->assertDatabaseHas('moderation_logs', [
             'action' => 'repeat_spam_warning',
@@ -1091,45 +1092,32 @@ class CorePlatformTest extends TestCase
         ]);
         $this->assertDatabaseHas('moderation_logs', [
             'action' => 'auto_block',
-            'new_reason' => 'Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tạm chặn 10 phút.',
+            'new_reason' => 'Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tự động xóa bình luận spam và cấm vĩnh viễn khỏi kênh.',
         ]);
 
-        // Blocked user is rejected while active.
+        // Blocked user is rejected while permanently banned.
         $this->actingAs($viewer)
             ->getJson(route('streams.comments.poll', $stream))
             ->assertForbidden();
 
-        // Owner & Admin UI show temporary block badge, remaining minutes, +07:00 expiry, and exact reason (never "Vĩnh viễn").
         $admin = User::factory()->create(['role' => 'admin']);
         $this->actingAs($streamer)
             ->get(route('channels.blocks.index', $streamer))
             ->assertOk()
-            ->assertSee('Tạm chặn · Còn ~')
-            ->assertSee('Hết hạn '.$expectedVnExpiry)
-            ->assertSee('Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tạm chặn 10 phút.')
-            ->assertDontSee('is-permanent', false);
+            ->assertSee('is-permanent', false)
+            ->assertSee('Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tự động xóa bình luận spam và cấm vĩnh viễn khỏi kênh.');
 
         $this->actingAs($admin)
             ->get(route('admin.blocks.index'))
             ->assertOk()
-            ->assertSee('Tạm chặn · Còn ~')
-            ->assertSee('Hết hạn '.$expectedVnExpiry)
-            ->assertSee('Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tạm chặn 10 phút.')
-            ->assertDontSee('is-permanent', false);
+            ->assertSee('is-permanent', false)
+            ->assertSee('Phát hiện gửi lặp chính xác nội dung 3 lần trong 30 giây; tự động xóa bình luận spam và cấm vĩnh viễn khỏi kênh.');
 
-        // Once 10-minute temp block expires, user can poll again and disappears from active block lists.
+        // Still blocked after 11 minutes because ban is permanent.
         $this->travel(11)->minutes();
         $this->actingAs($viewer)
             ->getJson(route('streams.comments.poll', $stream))
-            ->assertOk();
-        $this->actingAs($streamer)
-            ->get(route('channels.blocks.index', $streamer))
-            ->assertOk()
-            ->assertDontSee($viewer->email);
-        $this->actingAs($admin)
-            ->get(route('admin.blocks.index'))
-            ->assertOk()
-            ->assertDontSee($viewer->email);
+            ->assertForbidden();
     }
 
     public function test_repeat_detection_respects_time_window_user_scope_and_exact_matching(): void
@@ -1254,15 +1242,14 @@ class CorePlatformTest extends TestCase
             ->where('blocked_user_id', $viewer->id)
             ->first();
         $this->assertNotNull($block);
-        $this->assertNotNull($block->expires_at);
+        $this->assertNull($block->expires_at);
 
-        // Visible in owner's blocked-users list with temporary badge.
+        // Visible in owner's blocked-users list with permanent badge.
         $this->actingAs($streamer)
             ->get(route('channels.blocks.index', $streamer))
             ->assertOk()
             ->assertSee('Viewer Match')
-            ->assertSee('Tạm chặn · Còn ~')
-            ->assertDontSee('is-permanent', false);
+            ->assertSee('is-permanent', false);
 
         // 4th send is rejected immediately with 403 + is_blocked.
         $this->actingAs($viewer)
@@ -1271,14 +1258,13 @@ class CorePlatformTest extends TestCase
             ->assertForbidden()
             ->assertJsonPath('is_blocked', true);
 
-        // After 11 minutes, temp block expires automatically and viewer can comment again.
+        // Still blocked after 11 minutes because ban is permanent.
         $this->travel(11)->minutes();
         $this->actingAs($viewer)
             ->withHeader('Idempotency-Key', 'sync-repeat-after-expiry')
             ->postJson(route('streams.comments.store', $stream), ['body' => 'ngon'])
-            ->assertCreated()
-            ->assertJsonPath('comment.status', 'published')
-            ->assertJsonPath('auto_blocked', false);
+            ->assertForbidden()
+            ->assertJsonPath('is_blocked', true);
     }
 
     public function test_obvious_spam_is_held_by_ai_then_hidden_by_moderator_with_both_audit_logs(): void
@@ -3806,12 +3792,54 @@ class CorePlatformTest extends TestCase
         $this->assertDatabaseHas('channel_blocks', [
             'streamer_id' => $streamer->id,
             'blocked_user_id' => $viewer->id,
+            'expires_at' => null,
         ]);
-        $thirdComment = Comment::where('idempotency_key', 'strike-3')->firstOrFail();
-        $this->assertSame('hidden', $thirdComment->status);
+        foreach (['strike-1', 'strike-2', 'strike-3'] as $strikeKey) {
+            $comment = Comment::withTrashed()->where('idempotency_key', $strikeKey)->firstOrFail();
+            $this->assertTrue($comment->trashed());
+            $this->assertSame('hidden', $comment->status);
+        }
+        $thirdComment = Comment::withTrashed()->where('idempotency_key', 'strike-3')->firstOrFail();
         $this->assertDatabaseHas('moderation_logs', [
             'comment_id' => $thirdComment->id,
             'action' => 'auto_block',
+            'new_status' => 'hidden',
+        ]);
+    }
+
+    public function test_viewer_comment_with_link_is_auto_deleted_and_permanently_banned(): void
+    {
+        config(['services.moderation.async' => true]);
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'link-auto-ban-1')
+            ->postJson(route('streams.comments.store', $stream), [
+                'body' => 'https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true);
+
+        $comment = Comment::withTrashed()->where('idempotency_key', 'link-auto-ban-1')->firstOrFail();
+        $this->assertTrue($comment->trashed());
+        $this->assertSame('hidden', $comment->status);
+
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+            'expires_at' => null,
+        ]);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $comment->id,
+            'action' => 'auto_block',
+            'new_status' => 'hidden',
+        ]);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $comment->id,
+            'action' => 'auto_delete',
             'new_status' => 'hidden',
         ]);
     }

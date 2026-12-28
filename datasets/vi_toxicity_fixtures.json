@@ -192,9 +192,9 @@
       "text": "Trời lạnh quá nên tụi mình đốt lửa sưởi ấm."
     },
     {
-      "id": "vi-benign-edu-link",
-      "category": "normal",
-      "label": "normal",
+      "id": "vi-edu-link-blocked-by-policy",
+      "category": "spam_link",
+      "label": "toxic",
       "streamer_name": "Minh",
       "expected_targeted_abuse": false,
       "text": "https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index"
@@ -214,6 +214,46 @@
       "streamer_name": "Minh",
       "expected_targeted_abuse": false,
       "text": "Vào nhóm tài xỉu kéo bờ https://t.me/keonhacai"
+    },
+    {
+      "id": "vi-metaphor-goldfish-brain",
+      "category": "personal_attack",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "Não cá vàng thế mà cũng bày đặt phân tích"
+    },
+    {
+      "id": "vi-sarcasm-turn-off-stream",
+      "category": "personal_attack",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "Giỏi quá ha, nói câu nào trớt quớt câu đó, tắt live giùm đi"
+    },
+    {
+      "id": "vi-obfuscated-leetspeak",
+      "category": "insult",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "ph3 v4t qua di"
+    },
+    {
+      "id": "vi-no-diacritics-family-attack",
+      "category": "personal_attack",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "bo may that vong khi nuoi ra loai nhu may"
+    },
+    {
+      "id": "vi-dehumanizing-indirect",
+      "category": "personal_attack",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "Nói chuyện nghe mắc ói, đúng loại không có học"
     }
   ]
 }

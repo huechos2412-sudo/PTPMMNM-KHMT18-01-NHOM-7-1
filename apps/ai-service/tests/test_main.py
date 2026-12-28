@@ -56,9 +56,20 @@ class LocalModerationTests(TestCase):
         self.assertEqual(request_body["keep_alive"], -1)
         self.assertEqual(
             set(request_body["format"]["properties"]),
-            {"category", "severity", "target", "confidence", "reason"},
+            {
+                "is_insult_or_degrading",
+                "is_profanity_or_obfuscated",
+                "is_family_or_threat_attack",
+                "is_spam_or_scam_lure",
+                "is_constructive_or_benign",
+                "category",
+                "severity",
+                "target",
+                "confidence",
+                "reason",
+            },
         )
-        self.assertEqual(request_body["options"]["num_predict"], 128)
+        self.assertEqual(request_body["options"]["num_predict"], 180)
         self.assertEqual(request_body["options"]["num_ctx"], 2048)
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 30.0)
         self.assertEqual(result.spam_score, 0.05)
@@ -88,6 +99,89 @@ class LocalModerationTests(TestCase):
                 )
                 self.assertEqual(mapped.spam_score, expected_spam)
                 self.assertEqual(mapped.targeted_abuse_score, expected_targeted)
+
+    def test_semantic_signal_guard_catches_inconsistent_normal_verdict(self):
+        insult_guard = main.map_classification_to_scores(
+            main.LocalModelClassification(
+                is_insult_or_degrading=True,
+                is_constructive_or_benign=False,
+                category="normal",
+                severity="none",
+                target="host",
+                confidence="medium",
+                reason=None,
+            )
+        )
+        self.assertGreaterEqual(insult_guard.spam_score, 0.70)
+        self.assertEqual(insult_guard.category, "harassment")
+
+        family_guard = main.map_classification_to_scores(
+            main.LocalModelClassification(
+                is_family_or_threat_attack=True,
+                is_constructive_or_benign=False,
+                category="normal",
+                severity="none",
+                target="host",
+                confidence="high",
+                reason=None,
+            )
+        )
+        self.assertGreaterEqual(family_guard.spam_score, 0.93)
+        self.assertEqual(family_guard.category, "severe_abuse")
+
+        benign_case = main.map_classification_to_scores(
+            main.LocalModelClassification(
+                is_insult_or_degrading=True,
+                is_constructive_or_benign=True,
+                category="normal",
+                severity="none",
+                target="none",
+                confidence="high",
+                reason=None,
+            )
+        )
+        self.assertEqual(benign_case.spam_score, 0.05)
+
+    def test_deobfuscate_vietnamese_for_model_handles_evasion_without_breaking_urls(self):
+        self.assertEqual(
+            main.deobfuscate_vietnamese_for_model("n\u200bg\u200buuuuu"),
+            "nguu",
+        )
+        self.assertEqual(
+            main.deobfuscate_vietnamese_for_model("p.h.e v.a.t"),
+            "phe vat",
+        )
+        self.assertEqual(
+            main.deobfuscate_vietnamese_for_model("ph3 v4t n9u"),
+            "phe vat ngu",
+        )
+        self.assertEqual(
+            main.deobfuscate_vietnamese_for_model("Xem link https://example.com/a1b2/test?x=123"),
+            "Xem link https://example.com/a1b2/test?x=123",
+        )
+        self.assertEqual(
+            main.deobfuscate_vietnamese_for_model("Chào bạn 2026 nhé"),
+            "Chào bạn 2026 nhé",
+        )
+
+    def test_moderate_forwards_normalized_comment_when_text_is_obfuscated(self):
+        payload = ModerateRequest(comment_id=1, stream_id=1, text="ph3 v4t qua")
+        with patch(
+            "main.analyze_with_local_model",
+            return_value=main.LocalModelResult(
+                spam_score=0.90,
+                targeted_abuse_score=0.85,
+                reason="Lách luật từ xúc phạm.",
+            ),
+        ) as analyze:
+            result = moderate(payload, x_simulate_error=None)
+
+        self.assertEqual(result.label, "spam")
+        self.assertEqual(analyze.call_args.args, ("ph3 v4t qua", None))
+        self.assertEqual(
+            analyze.call_args.kwargs["context"]["normalized_comment"],
+            "phe vat qua",
+        )
 
     def test_local_model_receives_streamer_identity_as_structured_context(self):
         response = BytesIO(json.dumps({
@@ -257,7 +351,13 @@ class LocalModerationTests(TestCase):
                 ) as analyze:
                     result = moderate(payload, x_simulate_error=None)
 
-                analyze.assert_called_once_with(text, None)
+                analyze.assert_called_once()
+                self.assertEqual(analyze.call_args.args, (text, None))
+                if text in {"n.g.u", "n g u"}:
+                    self.assertEqual(
+                        analyze.call_args.kwargs["context"]["normalized_comment"],
+                        "ngu",
+                    )
                 self.assertGreaterEqual(result.spam_score, 0.9)
                 self.assertEqual(result.label, "spam")
                 self.assertIsNotNone(result.reason)
@@ -346,7 +446,13 @@ class LocalModerationTests(TestCase):
                 ) as analyze:
                     result = moderate(payload, x_simulate_error=None)
 
-                analyze.assert_called_once_with(text, None)
+                analyze.assert_called_once()
+                self.assertEqual(analyze.call_args.args, (text, None))
+                if text in {"n.g.u", "n g u"}:
+                    self.assertEqual(
+                        analyze.call_args.kwargs["context"]["normalized_comment"],
+                        "ngu",
+                    )
                 self.assertEqual(result.spam_score, 1.0)
                 self.assertEqual(result.label, "spam")
                 self.assertIsNotNone(result.reason)
@@ -441,7 +547,7 @@ class LocalModerationTests(TestCase):
 
         elapsed = time.perf_counter() - started_at
         self.assertLess(elapsed, 1.0)
-        self.assertEqual(result.spam_score, 0.92)
+        self.assertEqual(result.spam_score, 0.95)
         self.assertEqual(result.label, "spam")
         self.assertIn("Multiple links detected.", result.reason)
 
@@ -455,9 +561,9 @@ class LocalModerationTests(TestCase):
 
         result = score_comment(payload, LocalModelResult(spam_score=0.05))
 
-        self.assertEqual(result.spam_score, 0.75)
+        self.assertEqual(result.spam_score, 0.95)
         self.assertEqual(result.label, "spam")
-        self.assertEqual(result.reason, "Multiple links detected.")
+        self.assertIn("Multiple links detected.", result.reason)
         self.assertNotIn("status", result.model_dump())
 
     def test_short_duplicate_normal_comment_is_not_treated_as_spam(self):
@@ -505,10 +611,10 @@ class LocalModerationTests(TestCase):
 
     def test_link_policies_are_applied_by_room_setting(self):
         cases = (
-            ("allow", "https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", 0.20),
-            ("allow", "https://example.org", 0.35),
-            ("review", "https://example.org", 0.50),
-            ("block", "https://example.org", 0.90),
+            ("allow", "https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", 0.92),
+            ("allow", "https://example.org", 0.92),
+            ("review", "https://example.org", 0.92),
+            ("block", "https://example.org", 0.95),
         )
         for policy, url, expected_score in cases:
             with self.subTest(policy=policy, url=url):
@@ -532,12 +638,11 @@ class LocalModerationTests(TestCase):
         for text in risky_comments:
             with self.subTest(text=text):
                 analysis = main.analyze_links(text, "allow")
-                self.assertGreaterEqual(analysis["risk_score"], 0.90)
+                self.assertGreaterEqual(analysis["risk_score"], 0.92)
                 self.assertTrue(analysis["flags"])
 
-        safe_edu = main.analyze_links("Xem lịch học https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", "allow")
-        self.assertEqual(safe_edu["risk_score"], 0.20)
-        self.assertEqual(safe_edu["flags"], [])
+        any_link = main.analyze_links("Xem lịch học https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", "allow")
+        self.assertEqual(any_link["risk_score"], 0.92)
 
     def test_benign_dot_fire_phrase_is_not_flagged_as_abuse(self):
         score, _ = main.vietnamese_abuse_score("Trời lạnh quá nên tụi mình đốt lửa sưởi ấm.")

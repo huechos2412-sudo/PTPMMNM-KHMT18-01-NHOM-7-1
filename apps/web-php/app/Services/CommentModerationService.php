@@ -67,6 +67,15 @@ class CommentModerationService
             );
         }
 
+        if ($this->enforceLinkBanRule($comment, $stream, $authorId)) {
+            return new CommentModerationOutcome(
+                repeatSpamWarning: false,
+                autoBlocked: true,
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
+        }
+
         try {
             $recentHashes = $stream->comments()
                 ->where('id', '<', $comment->id)
@@ -240,11 +249,10 @@ class CommentModerationService
         }
 
         $reason = sprintf(
-            'Tích lũy %d bình luận vi phạm (spam_score >= %.2f) trong %d phút; tạm chặn %d phút.',
+            'Tích lũy %d bình luận vi phạm (spam_score >= %.2f) trong %d phút; tự động xóa và cấm vĩnh viễn khỏi kênh.',
             $strikeCount,
             $strikeMinScore,
             $windowMinutes,
-            $blockMinutes,
         );
         if ($decision->reason !== null) {
             $reason .= ' '.$decision->reason;
@@ -255,16 +263,139 @@ class CommentModerationService
             $stream,
             $authorId,
             $reason,
-            expiresAt: now()->addMinutes($blockMinutes),
+            expiresAt: null,
             metadata: [
                 'source' => 'strike_rule',
                 'strike_count' => $strikeCount,
                 'strike_min_score' => $strikeMinScore,
                 'window_minutes' => $windowMinutes,
-                'duration_minutes' => $blockMinutes,
+                'permanent' => true,
                 'spam_score' => $decision->spamScore,
             ],
             hideComment: true,
+            deleteComment: true,
+        );
+
+        if ($blocked) {
+            $this->softDeleteRecentFlaggedComments($comment, $stream, $authorId, $windowStart, $strikeMinScore);
+            $comment->refresh();
+        }
+
+        return $blocked;
+    }
+
+    private function softDeleteRecentExactDuplicates(
+        Comment $triggerComment,
+        Stream $stream,
+        int $authorId,
+    ): void {
+        $targetNormalized = CommentPreFilterService::normalizeBody($triggerComment->body);
+        if ($targetNormalized === '') {
+            return;
+        }
+
+        $windowStart = ($triggerComment->created_at ?? now())
+            ->copy()
+            ->subSeconds(CommentPreFilterService::REPEAT_WINDOW_SECONDS);
+
+        $candidates = $stream->comments()
+            ->where('user_id', $authorId)
+            ->where('id', '<', $triggerComment->id)
+            ->where('created_at', '>=', $windowStart)
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            if (CommentPreFilterService::normalizeBody((string) $candidate->body) !== $targetNormalized) {
+                continue;
+            }
+            $this->softDeleteSpamComment($candidate, 'Tự động xóa bình luận spam lặp.');
+        }
+    }
+
+    private function softDeleteRecentFlaggedComments(
+        Comment $triggerComment,
+        Stream $stream,
+        int $authorId,
+        \Carbon\CarbonInterface $windowStart,
+        float $strikeMinScore,
+    ): void {
+        $flagged = $stream->comments()
+            ->where('user_id', $authorId)
+            ->where('id', '<', $triggerComment->id)
+            ->where('moderation_source', 'ai')
+            ->where('spam_score', '>=', $strikeMinScore)
+            ->where('created_at', '>=', $windowStart)
+            ->get();
+
+        foreach ($flagged as $candidate) {
+            $this->softDeleteSpamComment($candidate, 'Tự động xóa bình luận vi phạm tích lũy.');
+        }
+    }
+
+    private function softDeleteSpamComment(Comment $comment, string $reason): void
+    {
+        DB::transaction(function () use ($comment, $reason): void {
+            $lockedComment = Comment::query()->lockForUpdate()->find($comment->id);
+            if (! $lockedComment || $lockedComment->trashed()) {
+                return;
+            }
+            $oldStatus = $lockedComment->status;
+            $lockedComment->forceFill(['status' => 'hidden'])->save();
+            $lockedComment->delete();
+
+            ModerationLog::create([
+                'comment_id' => $lockedComment->id,
+                'actor_id' => null,
+                'actor_role' => 'system',
+                'action' => 'auto_delete',
+                'old_status' => $oldStatus,
+                'new_status' => 'hidden',
+                'old_reason' => null,
+                'new_reason' => $reason,
+                'metadata' => ['source' => 'auto_delete'],
+            ]);
+        });
+    }
+
+    public function containsLink(string $body): bool
+    {
+        return preg_match('/https?:\/\/[^\s]+|www\.[^\s]+/iu', $body) === 1;
+    }
+
+    /**
+     * Immediately soft-delete any comment containing a link and permanently ban
+     * authenticated viewer authors from the channel.
+     */
+    public function enforceLinkBanRule(
+        Comment $comment,
+        Stream $stream,
+        ?int $authorId,
+    ): bool {
+        if (! $this->containsLink($comment->body)) {
+            return false;
+        }
+
+        $reason = 'Phát hiện gửi đường dẫn (link) trong bình luận; tự động xóa và cấm vĩnh viễn khỏi kênh.';
+
+        if ($authorId === null) {
+            $this->softDeleteSpamComment($comment, 'Tự động xóa bình luận chứa đường dẫn (link).');
+            $comment->refresh();
+
+            return true;
+        }
+
+        $blocked = $this->applyAutomaticChannelBlock(
+            $comment,
+            $stream,
+            $authorId,
+            $reason,
+            expiresAt: null,
+            metadata: [
+                'source' => 'link_rule',
+                'permanent' => true,
+            ],
+            hideComment: true,
+            deleteComment: true,
         );
 
         if ($blocked) {
@@ -305,24 +436,29 @@ class CommentModerationService
         $reason = null;
         if ($authorId !== null && $repeatCount >= 2) {
             $reason = sprintf(
-                'Phát hiện gửi lặp chính xác nội dung %d lần trong %d giây; tạm chặn %d phút.',
+                'Phát hiện gửi lặp chính xác nội dung %d lần trong %d giây; tự động xóa bình luận spam và cấm vĩnh viễn khỏi kênh.',
                 $totalRepeatCount,
                 CommentPreFilterService::REPEAT_WINDOW_SECONDS,
-                self::REPEAT_BLOCK_MINUTES,
             );
             $blocked = $this->applyAutomaticChannelBlock(
                 $comment,
                 $stream,
                 $authorId,
                 $reason,
-                expiresAt: now()->addMinutes(self::REPEAT_BLOCK_MINUTES),
+                expiresAt: null,
                 metadata: [
                     'source' => 'repeat_rule',
                     'repeat_count' => $totalRepeatCount,
                     'window_seconds' => CommentPreFilterService::REPEAT_WINDOW_SECONDS,
-                    'duration_minutes' => self::REPEAT_BLOCK_MINUTES,
+                    'permanent' => true,
                 ],
+                hideComment: true,
+                deleteComment: true,
             );
+            if ($blocked) {
+                $this->softDeleteRecentExactDuplicates($comment, $stream, $authorId);
+                $comment->refresh();
+            }
         }
 
         return [
@@ -341,6 +477,7 @@ class CommentModerationService
         ?\Carbon\CarbonInterface $expiresAt = null,
         ?array $metadata = null,
         bool $hideComment = false,
+        bool $deleteComment = false,
     ): bool {
         $owner = $stream->owner()->first();
         $author = User::query()->find($authorId);
@@ -354,7 +491,7 @@ class CommentModerationService
             return false;
         }
 
-        return DB::transaction(function () use ($owner, $authorId, $comment, $reason, $expiresAt, $metadata, $hideComment): bool {
+        return DB::transaction(function () use ($owner, $authorId, $comment, $reason, $expiresAt, $metadata, $hideComment, $deleteComment): bool {
             $now = now();
             $existingActive = DB::table('channel_blocks')
                 ->where('streamer_id', $owner->id)
@@ -369,11 +506,14 @@ class CommentModerationService
             }
 
             $oldStatus = $comment->status;
-            $newStatus = $hideComment ? 'hidden' : $oldStatus;
-            if ($hideComment) {
+            $newStatus = ($hideComment || $deleteComment) ? 'hidden' : $oldStatus;
+            if ($hideComment || $deleteComment) {
                 $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
                 $oldStatus = $lockedComment->status;
                 $lockedComment->forceFill(['status' => 'hidden'])->save();
+                if ($deleteComment && ! $lockedComment->trashed()) {
+                    $lockedComment->delete();
+                }
             }
 
             DB::table('channel_blocks')->updateOrInsert(
@@ -405,6 +545,20 @@ class CommentModerationService
                 'new_reason' => $reason,
                 'metadata' => $metadata,
             ]);
+
+            if ($deleteComment) {
+                ModerationLog::create([
+                    'comment_id' => $comment->id,
+                    'actor_id' => null,
+                    'actor_role' => 'system',
+                    'action' => 'auto_delete',
+                    'old_status' => $oldStatus,
+                    'new_status' => 'hidden',
+                    'old_reason' => null,
+                    'new_reason' => 'Tự động xóa bình luận spam vi phạm.',
+                    'metadata' => $metadata,
+                ]);
+            }
 
             return true;
         });
@@ -543,13 +697,23 @@ class CommentModerationService
                 'spam_score' => $decision->spamScore,
                 'moderation_source' => 'ai',
             ])->save();
+            if (! $lockedComment->trashed()) {
+                $lockedComment->delete();
+            }
 
-            DB::table('channel_blocks')->insertOrIgnore([
-                'streamer_id' => $owner->id,
-                'blocked_user_id' => $author->id,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            $now = now();
+            DB::table('channel_blocks')->updateOrInsert(
+                [
+                    'streamer_id' => $owner->id,
+                    'blocked_user_id' => $author->id,
+                ],
+                [
+                    'blocked_by_user_id' => null,
+                    'expires_at' => null,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ],
+            );
             DB::table('channel_subscriptions')
                 ->where('streamer_id', $owner->id)
                 ->where('subscriber_id', $author->id)

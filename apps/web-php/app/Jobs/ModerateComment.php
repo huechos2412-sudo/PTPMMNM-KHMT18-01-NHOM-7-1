@@ -44,7 +44,14 @@ class ModerateComment implements ShouldQueue
         );
 
         $comment->refresh();
-        if ($comment->status !== $previousStatus) {
+        if ($comment->trashed()) {
+            $chatPush->publishCommentChanged(
+                $stream,
+                $comment,
+                'comment.deleted',
+                $previousStatus,
+            );
+        } elseif ($comment->status !== $previousStatus) {
             $chatPush->publishCommentChanged(
                 $stream,
                 $comment,

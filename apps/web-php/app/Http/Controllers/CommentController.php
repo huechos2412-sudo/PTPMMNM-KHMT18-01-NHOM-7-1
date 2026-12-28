@@ -82,6 +82,7 @@ class CommentController extends Controller
 
         $moderationOutcome = null;
         $syncRepeatOutcome = null;
+        $syncLinkBlocked = false;
         if ($comment->wasRecentlyCreated) {
             if ($publishImmediately || ! $isAsync) {
                 $moderationOutcome = $commentModeration->moderate(
@@ -92,35 +93,51 @@ class CommentController extends Controller
                     $user,
                 );
             } else {
-                $syncRepeatCount = $preFilterResult['repeat_count'] ?? 0;
-                if ($syncRepeatCount >= 1) {
-                    $syncRepeatOutcome = $commentModeration->enforceRepeatSpamRule(
+                if ($commentModeration->containsLink($body)) {
+                    $syncLinkBlocked = $commentModeration->enforceLinkBanRule(
                         $comment,
                         $stream,
                         $user->id,
-                        $syncRepeatCount,
                     );
-                    if ($syncRepeatOutcome['blocked']) {
+                    if ($syncLinkBlocked) {
                         $chatPush->publishUserBlocked(
                             $stream,
                             $user->id,
-                            $syncRepeatOutcome['reason'],
+                            'Phát hiện gửi đường dẫn (link) trong bình luận; tự động xóa và cấm vĩnh viễn khỏi kênh.',
                         );
                     }
                 }
-                if (! ($syncRepeatOutcome['blocked'] ?? false)) {
-                    ModerateComment::dispatch(
-                        $comment->id,
-                        $stream->id,
-                        $user->id,
-                    );
+                if (! $syncLinkBlocked) {
+                    $syncRepeatCount = $preFilterResult['repeat_count'] ?? 0;
+                    if ($syncRepeatCount >= 1) {
+                        $syncRepeatOutcome = $commentModeration->enforceRepeatSpamRule(
+                            $comment,
+                            $stream,
+                            $user->id,
+                            $syncRepeatCount,
+                        );
+                        if ($syncRepeatOutcome['blocked']) {
+                            $chatPush->publishUserBlocked(
+                                $stream,
+                                $user->id,
+                                $syncRepeatOutcome['reason'],
+                            );
+                        }
+                    }
+                    if (! ($syncRepeatOutcome['blocked'] ?? false)) {
+                        ModerateComment::dispatch(
+                            $comment->id,
+                            $stream->id,
+                            $user->id,
+                        );
+                    }
                 }
             }
         }
 
         $wasRecentlyCreated = $comment->wasRecentlyCreated;
-        $comment = $comment->fresh('user:id,name,role');
-        if ($wasRecentlyCreated) {
+        $comment = Comment::withTrashed()->with('user:id,name,role')->findOrFail($comment->id);
+        if ($wasRecentlyCreated && ! $comment->trashed()) {
             $chatPush->publishCommentCreated(
                 $stream,
                 $comment,
@@ -128,7 +145,8 @@ class CommentController extends Controller
             );
         }
         $canInspectModeration = $request->user()->can('inspectModeration', $stream);
-        $commentIsVisible = $comment->status === 'published' || $canInspectModeration;
+        $commentIsVisible = ! $comment->trashed()
+            && ($comment->status === 'published' || $canInspectModeration);
         $repeatSpamWarning = $moderationOutcome?->repeatSpamWarning
             ?? $syncRepeatOutcome['warning']
             ?? false;
@@ -138,24 +156,27 @@ class CommentController extends Controller
         $repeatCount = $moderationOutcome?->repeatCount
             ?? $syncRepeatOutcome['total_count']
             ?? 0;
-        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked;
+        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked || $syncLinkBlocked;
 
         $awaitingAsyncModeration = $wasRecentlyCreated
             && ! $publishImmediately
             && $isAsync
-            && ! $repeatSpamBlocked;
+            && ! $repeatSpamBlocked
+            && ! $syncLinkBlocked;
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
-            'message' => $repeatSpamBlocked
-                ? 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Tài khoản tạm bị chặn 10 phút trên kênh này.'
-                : ($autoBlocked
-                    ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng. Bạn đã bị chặn khỏi kênh này.'
-                    : ($repeatSpamWarning
-                        ? 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ tạm chặn 10 phút.'
-                        : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.'))),
+            'message' => $syncLinkBlocked
+                ? 'Không được phép gửi đường dẫn (link). Bình luận đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                : ($repeatSpamBlocked
+                    ? 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Bình luận spam đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                    : ($autoBlocked
+                        ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                        : ($repeatSpamWarning
+                            ? 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ xóa bình luận và cấm vĩnh viễn khỏi kênh.'
+                            : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.')))),
             'spam_warning' => $repeatSpamWarning,
             'repeat_count' => $repeatCount,
             'auto_blocked' => $autoBlocked,
@@ -216,12 +237,12 @@ class CommentController extends Controller
             ->get();
         $changedComments = $moderationLogs
             ->map(fn (ModerationLog $log): ?Comment => $log->comment)
-            ->filter()
+            ->filter(fn (?Comment $comment): bool => $comment !== null && ! $comment->trashed())
             ->unique('id')
             ->values();
         $changedComments->loadMissing('user:id,name,role');
         $deletedIds = $moderationLogs
-            ->where('action', 'manual_delete')
+            ->whereIn('action', ['manual_delete', 'auto_delete', 'auto_ban_triggered'])
             ->pluck('comment_id')
             ->unique()
             ->values();

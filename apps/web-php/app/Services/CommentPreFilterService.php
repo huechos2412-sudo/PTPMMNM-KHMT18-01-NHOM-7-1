@@ -100,10 +100,8 @@ class CommentPreFilterService
         }
 
         $linkCount = preg_match_all('/https?:\/\/[^\s]+|www\.[^\s]+/iu', $body) ?: 0;
-        if ($linkCount >= 2) {
-            $reasons[] = 'multiple_links';
-        } elseif ($linkCount === 1 && in_array($stream->link_policy, ['review', 'block'], true)) {
-            $reasons[] = 'link_policy';
+        if ($linkCount >= 1) {
+            $reasons[] = $linkCount >= 2 ? 'multiple_links' : 'link_detected';
         }
 
         foreach (self::SUSPICIOUS_PATTERNS as $pattern) {
