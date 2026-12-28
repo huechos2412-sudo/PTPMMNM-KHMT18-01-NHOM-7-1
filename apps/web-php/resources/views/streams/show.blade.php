@@ -77,11 +77,16 @@
             <section class="watch-player" aria-label="Trình phát livestream">
                 @if ($isImage)
                     <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
-                @elseif ($isLiveHls)
+                @else
                     <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}"
-                        data-hls-url="{{ $sourceUrl }}"
-                        data-stream-live="1"
-                        data-fallback-url="{{ $posterUrl }}">
+                        @if ($isHls)
+                            data-hls-url="{{ $sourceUrl }}"
+                            data-stream-live="{{ $stream->is_live ? '1' : '0' }}"
+                            data-fallback-url="{{ $posterUrl }}"
+                        @endif>
+                        @unless ($isHls)
+                            <source src="{{ $displaySource }}" type="video/mp4">
+                        @endunless
                         Trình phát không hỗ trợ video.
                     </video>
                     <p class="player-status is-connecting" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>

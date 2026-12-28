@@ -754,3 +754,74 @@ body[data-theme="light"] .comment-menu-item.is-danger, body[data-theme="light"] 
 .obs-copy-row code { font-size: 13px; word-break: break-all; }
 .obs-copy-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .obs-copy-feedback { margin: 8px 0 0; min-height: 16px; }
+
+/* Live watch player overlay controls (only rendered for active live HLS) */
+.live-player-controls {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    left: 12px;
+    pointer-events: none;
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    z-index: 4;
+}
+.live-edge-button,
+.unmute-button {
+    align-items: center;
+    border: 1px solid rgb(255 255 255 / 22%);
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 12px;
+    font-weight: 700;
+    gap: 6px;
+    line-height: 1;
+    padding: 7px 12px;
+    pointer-events: auto;
+    transition: background-color 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+}
+.live-edge-button:focus-visible,
+.unmute-button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+.live-edge-button.is-at-live {
+    background: rgb(15 15 15 / 78%);
+    color: #fff;
+}
+.live-edge-button.is-behind-live {
+    background: #cc0000;
+    border-color: rgb(255 255 255 / 45%);
+    box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
+    color: #fff;
+}
+.live-edge-button.is-behind-live:hover {
+    background: #e00000;
+}
+.live-edge-dot {
+    background: #ff2b2b;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    height: 8px;
+    width: 8px;
+}
+.live-edge-button.is-behind-live .live-edge-dot {
+    background: #fff;
+}
+.unmute-button {
+    background: rgb(15 15 15 / 86%);
+    color: #fff;
+}
+.unmute-button:hover {
+    background: rgb(35 35 35 / 95%);
+}
+.unmute-button[hidden] {
+    display: none;
+}
+@media (max-width: 760px) {
+    .live-player-controls { left: 8px; right: 8px; top: 8px; }
+    .live-edge-button, .unmute-button { font-size: 11px; padding: 6px 10px; }
+}

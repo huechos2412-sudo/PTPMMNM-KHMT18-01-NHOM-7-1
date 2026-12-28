@@ -78,6 +78,7 @@ VIETNAMESE_PROFANITY_PATTERNS = tuple(
         r"(?<!\w)d[\W_]*m{1,2}(?!\w)",
         r"(?<!\w)v[\W_]*c[\W_]*l(?!\w)",
         r"(?<!\w)c[\W_]*ặ[\W_]*c(?!\w)",
+        r"(?<!\w)đ[\W_]*ố[\W_]*t(?!\w)",
         r"(?<!\w)l[\W_]*ồ[\W_]*n(?!\w)",
         r"(?<!\w)bu[\W_]*ồ[\W_]*i(?!\w)",
         r"(?<!\w)kh[\W_]*ố[\W_]*n(?!\w)",
@@ -234,6 +235,11 @@ def analyze_with_local_model(text: str, streamer_name: Optional[str] = None) -> 
                     "or hostile remarks target the host. In this chat, second-person insults, standalone insults "
                     "with no other person named, and attacks reacting to the host's current play/talk target the "
                     "host even without their name or profanity keywords. "
+                    "Do not rely only on exact profanity words or fixed phrase lists. Read the whole sentence "
+                    "and infer the target from pronouns, role words, streamer_name, and the topic being discussed. "
+                    "Mark a comment as targeted when it attacks the host's competence, dignity, personality, "
+                    "appearance, family, or right to stream, including indirect statements such as 'bỏ nghề đi', "
+                    "'đừng lên sóng nữa', 'streamer này vô dụng', or 'cách nói chuyện của bạn thật nhục'. "
                     "targeted_abuse_score: 0.0-0.2 no personal attack; 0.3-0.79 uncertain; 0.8-1.0 only clear "
                     "high-confidence personal attack on the host. Don't score ads, non-directed profanity, "
                     "constructive gameplay feedback, or negative opinions as targeted abuse. "
@@ -243,6 +249,9 @@ def analyze_with_local_model(text: str, streamer_name: Optional[str] = None) -> 
                     "other target also targets the host. 'Đoạn vừa rồi bạn chơi chưa tốt, lần sau thử đổi "
                     "chiến thuật nhé' is constructive (targeted score <=0.2); 'Đối thủ đánh gắt quá' is about "
                     "another player (targeted score <=0.2). "
+                    "If a comment is addressed to another player or is a general opinion with no host-directed "
+                    "meaning, keep targeted_abuse_score <=0.2. When context is genuinely ambiguous, use 0.3-0.79 "
+                    "instead of claiming a high-confidence attack. "
                     "General spam_score: 0.0-0.2 ordinary chat, greetings, reactions, or stream invitations "
                     "without a promotional link; 0.3-0.55 suspicious promotion; >=0.6 clear ads, scams, repeated "
                     "spam, or abusive insults; >=0.9 direct profanity or severe personal/family attacks. "
