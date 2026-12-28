@@ -36,8 +36,10 @@ class LocalModerationTests(TestCase):
         response = BytesIO(json.dumps({
             "message": {
                 "content": json.dumps({
-                    "spam_score": 0.12,
-                    "targeted_abuse_score": 0.23,
+                    "category": "normal",
+                    "severity": "none",
+                    "target": "none",
+                    "confidence": "high",
                     "reason": None,
                 }),
             },
@@ -52,22 +54,63 @@ class LocalModerationTests(TestCase):
         self.assertEqual(request_body["model"], "qwen2.5:3b")
         self.assertFalse(request_body["stream"])
         self.assertEqual(request_body["keep_alive"], -1)
-        self.assertIn("targeted_abuse_score", request_body["format"]["properties"])
-        self.assertEqual(request_body["options"]["num_predict"], 64)
+        self.assertEqual(
+            set(request_body["format"]["properties"]),
+            {"category", "severity", "target", "confidence", "reason"},
+        )
+        self.assertEqual(request_body["options"]["num_predict"], 128)
         self.assertEqual(request_body["options"]["num_ctx"], 2048)
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 30.0)
-        self.assertEqual(result.spam_score, 0.12)
-        self.assertEqual(result.targeted_abuse_score, 0.23)
+        self.assertEqual(result.spam_score, 0.05)
+        self.assertEqual(result.targeted_abuse_score, 0.0)
+        self.assertEqual(result.category, "normal")
+
+    def test_discrete_classification_maps_to_expected_scores(self):
+        cases = (
+            ("normal", "none", "none", "high", 0.05, 0.0),
+            ("spam", "medium", "none", "high", 0.65, 0.0),
+            ("suspicious_link", "high", "none", "high", 0.93, 0.0),
+            ("harassment", "medium", "host", "high", 0.75, 0.82),
+            ("harassment", "high", "host", "high", 0.94, 0.95),
+            ("severe_abuse", "high", "host", "high", 0.97, 0.95),
+            ("harassment", "high", "host", "low", 0.55, 0.85),
+        )
+        for category, severity, target, confidence, expected_spam, expected_targeted in cases:
+            with self.subTest(category=category, severity=severity, target=target, confidence=confidence):
+                mapped = main.map_classification_to_scores(
+                    main.LocalModelClassification(
+                        category=category,
+                        severity=severity,
+                        target=target,
+                        confidence=confidence,
+                        reason="Lý do kiểm duyệt." if category != "normal" else None,
+                    )
+                )
+                self.assertEqual(mapped.spam_score, expected_spam)
+                self.assertEqual(mapped.targeted_abuse_score, expected_targeted)
 
     def test_local_model_receives_streamer_identity_as_structured_context(self):
         response = BytesIO(json.dumps({
             "message": {
-                "content": json.dumps({"spam_score": 0.05, "reason": None}),
+                "content": json.dumps({
+                    "category": "harassment",
+                    "severity": "high",
+                    "target": "host",
+                    "confidence": "high",
+                    "reason": "Công kích người đang livestream.",
+                }),
             },
         }).encode("utf-8"))
 
         with patch("main.urllib.request.urlopen", return_value=response) as urlopen:
-            analyze_with_local_model("Nói chuyện kiểu đó đúng là hết cứu", "Streamer A")
+            analyze_with_local_model(
+                "Nói chuyện kiểu đó đúng là hết cứu",
+                "Streamer A",
+                context={
+                    "stream_title": "Lập trình PHP",
+                    "recent_user_comments": ["dốt", "ngu"],
+                },
+            )
 
         request_body = json.loads(urlopen.call_args.args[0].data)
         self.assertEqual(
@@ -75,6 +118,8 @@ class LocalModerationTests(TestCase):
             {
                 "streamer_name": "Streamer A",
                 "comment": "Nói chuyện kiểu đó đúng là hết cứu",
+                "stream_title": "Lập trình PHP",
+                "recent_user_comments": ["dốt", "ngu"],
             },
         )
 
@@ -242,7 +287,10 @@ class LocalModerationTests(TestCase):
             "ngu",
             "n.g.u",
             "n g u",
-            "đốt",
+            "dốt",
+            "phế vật",
+            "đầu trâu",
+            "ngu lỏm",
             "đồ khốn",
             "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
             "bố mày phải hối hận vì nuôi ra thằng như mày",
@@ -273,8 +321,10 @@ class LocalModerationTests(TestCase):
             "mẹ bạn chắc phải vô cùng thất vọng khi sinh ra bạn",
             "ngu",
             "n.g.u",
-            "đốt",
-            "Minh Hưng đốt",
+            "dốt",
+            "Minh Hưng dốt",
+            "phế vật",
+            "đầu trâu",
             "đồ khốn",
             "mẹ mày thật thất vọng vì sinh ra đứa con như mày",
             "live làm đéo gì",
@@ -391,9 +441,9 @@ class LocalModerationTests(TestCase):
 
         elapsed = time.perf_counter() - started_at
         self.assertLess(elapsed, 1.0)
-        self.assertEqual(result.spam_score, 0.75)
+        self.assertEqual(result.spam_score, 0.92)
         self.assertEqual(result.label, "spam")
-        self.assertEqual(result.reason, "Multiple links detected.")
+        self.assertIn("Multiple links detected.", result.reason)
 
     def test_multiple_link_rule_can_raise_model_score(self):
         payload = ModerateRequest(
@@ -455,21 +505,62 @@ class LocalModerationTests(TestCase):
 
     def test_link_policies_are_applied_by_room_setting(self):
         cases = (
-            ("allow", 0.20),
-            ("review", 0.50),
-            ("block", 0.90),
+            ("allow", "https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", 0.20),
+            ("allow", "https://example.org", 0.35),
+            ("review", "https://example.org", 0.50),
+            ("block", "https://example.org", 0.90),
         )
-        for policy, expected_score in cases:
-            with self.subTest(policy=policy):
+        for policy, url, expected_score in cases:
+            with self.subTest(policy=policy, url=url):
                 payload = ModerateRequest(
                     comment_id=1,
                     stream_id=1,
-                    text="Xem link này https://example.org",
+                    text=f"Xem link này {url}",
                     link_policy=policy,
                 )
                 rules_score, reasons = main.rule_score(payload)
                 self.assertEqual(rules_score, expected_score)
                 self.assertTrue(reasons)
+
+    def test_url_risk_inspector_detects_suspicious_and_lure_links(self):
+        risky_comments = (
+            "Nhận thưởng ngay tại https://bit.ly/3abcxyz",
+            "Vào nhóm kèo https://t.me/keonhacai",
+            "Đăng nhập xác minh tại http://192.168.1.50/login",
+            "Khuyến mãi cực lớn https://qua-tang.xyz/claim",
+        )
+        for text in risky_comments:
+            with self.subTest(text=text):
+                analysis = main.analyze_links(text, "allow")
+                self.assertGreaterEqual(analysis["risk_score"], 0.90)
+                self.assertTrue(analysis["flags"])
+
+        safe_edu = main.analyze_links("Xem lịch học https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index", "allow")
+        self.assertEqual(safe_edu["risk_score"], 0.20)
+        self.assertEqual(safe_edu["flags"], [])
+
+    def test_benign_dot_fire_phrase_is_not_flagged_as_abuse(self):
+        score, _ = main.vietnamese_abuse_score("Trời lạnh quá nên tụi mình đốt lửa sưởi ấm.")
+        self.assertEqual(score, 0.0)
+
+    def test_ollama_outage_keeps_high_confidence_rule_score_but_fails_closed_for_unknown_text(self):
+        abuse_payload = ModerateRequest(comment_id=1, stream_id=1, text="ngu")
+        with patch(
+            "main.analyze_with_local_model",
+            side_effect=HTTPException(status_code=504, detail="timeout"),
+        ):
+            abuse_result = moderate(abuse_payload, x_simulate_error=None)
+        self.assertEqual(abuse_result.spam_score, 1.0)
+        self.assertEqual(abuse_result.label, "spam")
+
+        unknown_payload = ModerateRequest(comment_id=2, stream_id=1, text="Câu bình luận bình thường cần AI phân tích")
+        with patch(
+            "main.analyze_with_local_model",
+            side_effect=HTTPException(status_code=504, detail="timeout"),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                moderate(unknown_payload, x_simulate_error=None)
+        self.assertEqual(raised.exception.status_code, 504)
 
     def test_adult_rating_is_applied_by_room_setting(self):
         public_room = ModerateRequest(

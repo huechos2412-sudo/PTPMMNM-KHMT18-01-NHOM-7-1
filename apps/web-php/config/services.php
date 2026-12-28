@@ -21,10 +21,14 @@ return [
     'moderation' => [
         'driver' => env('MODERATION_DRIVER', 'http'),
         'url' => env('AI_SERVICE_URL', 'http://127.0.0.1:8001'),
-        'timeout' => (int) env('AI_SERVICE_TIMEOUT', 3),
-        'connect_timeout' => (int) env('AI_SERVICE_CONNECT_TIMEOUT', 1),
+        'timeout' => (int) env('AI_SERVICE_TIMEOUT', 12),
+        'connect_timeout' => (int) env('AI_SERVICE_CONNECT_TIMEOUT', 2),
         'async' => (bool) env('MODERATION_ASYNC', true),
         'auto_ban_threshold' => (float) env('MODERATION_AUTO_BAN_THRESHOLD', 0.92),
+        'strike_window_minutes' => (int) env('MODERATION_STRIKE_WINDOW_MINUTES', 5),
+        'strike_block_threshold' => (int) env('MODERATION_STRIKE_BLOCK_THRESHOLD', 3),
+        'strike_min_score' => (float) env('MODERATION_STRIKE_MIN_SCORE', 0.60),
+        'strike_block_minutes' => (int) env('MODERATION_STRIKE_BLOCK_MINUTES', 15),
     ],
 
     'chat_push' => [

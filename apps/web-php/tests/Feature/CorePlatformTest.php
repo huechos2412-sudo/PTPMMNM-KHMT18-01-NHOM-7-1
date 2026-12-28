@@ -3762,4 +3762,57 @@ class CorePlatformTest extends TestCase
             },
         ]);
     }
+
+    public function test_ai_strike_escalation_blocks_viewer_after_three_flagged_comments_and_sends_context(): void
+    {
+        $capturedPayloads = [];
+        Http::fake([
+            'http://127.0.0.1:8001/v1/moderate' => function ($request) use (&$capturedPayloads) {
+                $capturedPayloads[] = $request->data();
+
+                return Http::response([
+                    'spam_score' => 0.75,
+                    'label' => 'spam',
+                    'reason' => 'Ngôn từ công kích.',
+                ], 200);
+            },
+        ]);
+
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'strike-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'dốt'])
+            ->assertCreated()
+            ->assertJsonPath('auto_blocked', false);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'strike-2')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'phế vật'])
+            ->assertCreated()
+            ->assertJsonPath('auto_blocked', false);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'strike-3')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'đầu trâu'])
+            ->assertCreated()
+            ->assertJsonPath('auto_blocked', true);
+
+        $this->assertSame('Test stream', $capturedPayloads[2]['stream_title']);
+        $this->assertSame(['dốt', 'phế vật'], $capturedPayloads[2]['recent_user_comments']);
+
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+        ]);
+        $thirdComment = Comment::where('idempotency_key', 'strike-3')->firstOrFail();
+        $this->assertSame('hidden', $thirdComment->status);
+        $this->assertDatabaseHas('moderation_logs', [
+            'comment_id' => $thirdComment->id,
+            'action' => 'auto_block',
+            'new_status' => 'hidden',
+        ]);
+    }
 }

@@ -78,17 +78,43 @@ class CommentModerationService
                 ->values()
                 ->all();
 
+            $recentRoomComments = $stream->comments()
+                ->where('id', '<', $comment->id)
+                ->where('status', 'published')
+                ->orderByDesc('id')
+                ->limit(5)
+                ->pluck('body')
+                ->reverse()
+                ->values()
+                ->all();
+
+            $recentUserComments = $authorId === null
+                ? []
+                : $stream->comments()
+                    ->where('user_id', $authorId)
+                    ->where('id', '<', $comment->id)
+                    ->where('created_at', '>=', ($comment->created_at ?? now())->copy()->subMinutes(10))
+                    ->orderByDesc('id')
+                    ->limit(5)
+                    ->pluck('body')
+                    ->reverse()
+                    ->values()
+                    ->all();
+
             $decision = $moderationClient->moderate([
                 'comment_id' => $comment->id,
                 'stream_id' => $stream->id,
                 'author_id' => $authorId,
                 'streamer_name' => $stream->owner()->value('name'),
+                'stream_title' => $stream->title,
                 'text' => $comment->body,
                 'threshold' => (float) $stream->spam_threshold,
                 'moderation_profile' => $stream->moderation_profile,
                 'audience_rating' => $stream->audience_rating,
                 'link_policy' => $stream->link_policy,
                 'recent_hashes' => $recentHashes,
+                'recent_user_comments' => $recentUserComments,
+                'recent_room_comments' => $recentRoomComments,
                 'repeat_count' => $repeatCount,
             ]);
         } catch (Throwable $exception) {
@@ -162,6 +188,16 @@ class CommentModerationService
             ],
         );
 
+        $strikeBlocked = $this->enforceStrikeEscalation($comment, $stream, $authorId, $decision);
+        if ($strikeBlocked) {
+            return new CommentModerationOutcome(
+                repeatSpamWarning: false,
+                autoBlocked: true,
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
+        }
+
         $repeatOutcome = $this->enforceRepeatSpamRule($comment, $stream, $authorId, $repeatCount);
 
         return new CommentModerationOutcome(
@@ -170,6 +206,72 @@ class CommentModerationService
             repeatSpamBlocked: $repeatOutcome['blocked'],
             repeatCount: $repeatOutcome['total_count'],
         );
+    }
+
+    /**
+     * Temporarily block a viewer who accumulates repeated AI-flagged violations
+     * in the same stream within the rolling strike window.
+     */
+    private function enforceStrikeEscalation(
+        Comment $comment,
+        Stream $stream,
+        ?int $authorId,
+        ModerationDecision $decision,
+    ): bool {
+        $strikeMinScore = (float) config('services.moderation.strike_min_score', 0.60);
+        $strikeThreshold = max(2, (int) config('services.moderation.strike_block_threshold', 3));
+        $windowMinutes = max(1, (int) config('services.moderation.strike_window_minutes', 5));
+        $blockMinutes = max(1, (int) config('services.moderation.strike_block_minutes', 15));
+
+        if ($authorId === null || $decision->spamScore < $strikeMinScore) {
+            return false;
+        }
+
+        $windowStart = ($comment->created_at ?? now())->copy()->subMinutes($windowMinutes);
+        $strikeCount = $stream->comments()
+            ->where('user_id', $authorId)
+            ->where('moderation_source', 'ai')
+            ->where('spam_score', '>=', $strikeMinScore)
+            ->where('created_at', '>=', $windowStart)
+            ->count();
+
+        if ($strikeCount < $strikeThreshold) {
+            return false;
+        }
+
+        $reason = sprintf(
+            'Tích lũy %d bình luận vi phạm (spam_score >= %.2f) trong %d phút; tạm chặn %d phút.',
+            $strikeCount,
+            $strikeMinScore,
+            $windowMinutes,
+            $blockMinutes,
+        );
+        if ($decision->reason !== null) {
+            $reason .= ' '.$decision->reason;
+        }
+
+        $blocked = $this->applyAutomaticChannelBlock(
+            $comment,
+            $stream,
+            $authorId,
+            $reason,
+            expiresAt: now()->addMinutes($blockMinutes),
+            metadata: [
+                'source' => 'strike_rule',
+                'strike_count' => $strikeCount,
+                'strike_min_score' => $strikeMinScore,
+                'window_minutes' => $windowMinutes,
+                'duration_minutes' => $blockMinutes,
+                'spam_score' => $decision->spamScore,
+            ],
+            hideComment: true,
+        );
+
+        if ($blocked) {
+            $comment->refresh();
+        }
+
+        return $blocked;
     }
 
     /**
@@ -238,6 +340,7 @@ class CommentModerationService
         string $reason,
         ?\Carbon\CarbonInterface $expiresAt = null,
         ?array $metadata = null,
+        bool $hideComment = false,
     ): bool {
         $owner = $stream->owner()->first();
         $author = User::query()->find($authorId);
@@ -251,7 +354,7 @@ class CommentModerationService
             return false;
         }
 
-        return DB::transaction(function () use ($owner, $authorId, $comment, $reason, $expiresAt, $metadata): bool {
+        return DB::transaction(function () use ($owner, $authorId, $comment, $reason, $expiresAt, $metadata, $hideComment): bool {
             $now = now();
             $existingActive = DB::table('channel_blocks')
                 ->where('streamer_id', $owner->id)
@@ -263,6 +366,14 @@ class CommentModerationService
                 ->exists();
             if ($existingActive) {
                 return false;
+            }
+
+            $oldStatus = $comment->status;
+            $newStatus = $hideComment ? 'hidden' : $oldStatus;
+            if ($hideComment) {
+                $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+                $oldStatus = $lockedComment->status;
+                $lockedComment->forceFill(['status' => 'hidden'])->save();
             }
 
             DB::table('channel_blocks')->updateOrInsert(
@@ -288,8 +399,8 @@ class CommentModerationService
                 'actor_id' => null,
                 'actor_role' => 'system',
                 'action' => 'auto_block',
-                'old_status' => $comment->status,
-                'new_status' => $comment->status,
+                'old_status' => $oldStatus,
+                'new_status' => $newStatus,
                 'old_reason' => null,
                 'new_reason' => $reason,
                 'metadata' => $metadata,

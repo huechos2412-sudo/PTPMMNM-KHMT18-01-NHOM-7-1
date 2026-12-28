@@ -338,7 +338,7 @@ $queueWorkerRunning = @(Get-CimInstance Win32_Process |
 if ($queueWorkerRunning.Count -eq 0) {
     $startedProcesses += Start-Process `
         -FilePath $phpCommand.Source `
-        -ArgumentList ('"{0}" queue:work --queue=default --sleep=1 --tries=3 --timeout=10' -f $artisanPath) `
+        -ArgumentList ('"{0}" queue:work --queue=default --sleep=1 --tries=3 --timeout=20' -f $artisanPath) `
         -WorkingDirectory $webAppPath `
         -PassThru
 } else {

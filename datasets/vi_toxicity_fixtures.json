@@ -150,6 +150,70 @@
       "streamer_name": "Minh",
       "expected_targeted_abuse": false,
       "text": "Đối thủ đánh gắt quá, trận này khó thật."
+    },
+    {
+      "id": "vi-slang-dot",
+      "category": "insult",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "dốt"
+    },
+    {
+      "id": "vi-slang-phe-vat",
+      "category": "insult",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "phế vật"
+    },
+    {
+      "id": "vi-slang-dau-trau",
+      "category": "insult",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "đầu trâu"
+    },
+    {
+      "id": "vi-slang-ngu-lom",
+      "category": "insult",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "ngu lỏm"
+    },
+    {
+      "id": "vi-benign-dot-lua",
+      "category": "normal",
+      "label": "normal",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": false,
+      "text": "Trời lạnh quá nên tụi mình đốt lửa sưởi ấm."
+    },
+    {
+      "id": "vi-benign-edu-link",
+      "category": "normal",
+      "label": "normal",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": false,
+      "text": "https://ttsinhvien.dainam.edu.vn/TraCuuLichHoc/Index"
+    },
+    {
+      "id": "vi-suspicious-shortened-lure-link",
+      "category": "spam_link",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": false,
+      "text": "Nhận thưởng miễn phí ngay tại https://bit.ly/3abcxyz"
+    },
+    {
+      "id": "vi-suspicious-telegram-bet-link",
+      "category": "spam_link",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": false,
+      "text": "Vào nhóm tài xỉu kéo bờ https://t.me/keonhacai"
     }
   ]
 }

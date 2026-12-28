@@ -34,7 +34,7 @@ class CommentPreFilterService
         '/(?<![\p{L}\p{N}])bu[\W_]*ồ[\W_]*i(?![\p{L}\p{N}])/iu',
         '/(?<![\p{L}\p{N}])ó[\W_]*c[\W_]+ch[\W_]*ó(?![\p{L}\p{N}])/iu',
         '/(?<![\p{L}\p{N}])(?:con|đồ|thằng|đứa)\s+chó(?![\p{L}\p{N}])/iu',
-        '/(?<![\p{L}\p{N}])(?:mất\s*dạy|vô\s*dụng|khốn\s*nạn|thằng\s*ngu|đứa\s*ngu|con\s*ngu)(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])(?:mất\s*dạy|vô\s*dụng|khốn\s*nạn|phế\s*vật|đầu\s*trâu|óc\s*lợn|thằng\s*ngu|đứa\s*ngu|con\s*ngu|ngu\s*lỏm|ngu|dốt)(?![\p{L}\p{N}])/iu',
     ];
 
     public static function normalizeBody(string $body): string
