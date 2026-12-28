@@ -1713,14 +1713,6 @@ import {
         event.preventDefault();
         document.getElementById('comment-form')?.requestSubmit();
     });
-    const characterCount = document.getElementById('comment-character-count');
-    const updateCharacterCount = () => {
-        if (commentInput && characterCount) {
-            characterCount.textContent = `${commentInput.value.length}/${commentInput.maxLength}`;
-        }
-    };
-    commentInput?.addEventListener('input', updateCharacterCount);
-    updateCharacterCount();
     updateVisibleComments();
     window.addEventListener('beforeunload', () => {
         pushAbortController?.abort();

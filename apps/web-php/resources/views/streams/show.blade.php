@@ -308,7 +308,6 @@
             <header class="chat-heading">
                 <div>
                     <h2>Trò chuyện trực tiếp</h2>
-                    <p class="muted">Chỉ bình luận đã duyệt · tự đồng bộ</p>
                 </div>
                 <div class="chat-heading-right">
                     <span class="connection-badge is-live" id="live-connection" data-state="{{ $stream->is_live ? 'connecting' : 'disconnected' }}">
@@ -404,7 +403,6 @@
                     <button class="reaction-button" type="button" data-reaction="👏" aria-label="Vỗ tay" title="Vỗ tay">👏</button>
                     <button class="reaction-button" type="button" data-reaction="🔥" aria-label="Thả lửa" title="Thả lửa">🔥</button>
                 </div>
-                <p class="engagement-disclaimer" data-engagement-feedback role="status">Quà tặng và ủng hộ hiện chỉ là bản xem trước, chưa phát sinh giao dịch.</p>
                 <span class="sr-only" data-reaction-feedback aria-live="polite"></span>
             </section>
 
@@ -422,18 +420,10 @@
                             <div class="comment-form-footer">
                                 <span id="comment-feedback" class="muted" role="status"></span>
                                 <span id="chat-poll-feedback" class="chat-poll-feedback" role="status" aria-live="polite" hidden></span>
-                                <span class="comment-enter-hint" id="comment-enter-help">Enter gửi · Shift+Enter xuống dòng</span>
-                                <span class="character-count" id="comment-character-count">0/2000</span>
+                                <span class="sr-only" id="comment-enter-help">Nhấn Enter để gửi; Shift+Enter để xuống dòng.</span>
                             </div>
                         </div>
                     </div>
-                    <details class="advanced-toggle">
-                        <summary>Tùy chọn nâng cao · Idempotency-Key</summary>
-                        <div class="advanced-fields">
-                            <label for="idempotency-key">Khóa retry tùy chỉnh (chỉ dùng kiểm thử)</label>
-                            <input id="idempotency-key" type="text" maxlength="100" placeholder="Tự tạo an toàn nếu để trống">
-                        </div>
-                    </details>
                 </form>
             @else
                 <p class="login-prompt"><a href="{{ route('login') }}">Đăng nhập</a> để tham gia trò chuyện.</p>
