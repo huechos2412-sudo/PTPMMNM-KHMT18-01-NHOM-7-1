@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#182848"/><stop offset="1" stop-color="#4b6cb7"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><circle cx="640" cy="315" r="118" fill="#fff" opacity=".14"/><path d="M610 250l145 65-145 65z" fill="#fff"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0c10"/>
+      <stop offset="50%" stop-color="#12141c"/>
+      <stop offset="100%" stop-color="#090a0d"/>
+    </linearGradient>
+    <radialGradient id="glowRed" cx="50%" cy="48%" r="36%">
+      <stop offset="0%" stop-color="#ff0033" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#ff0033" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ff0033" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="18%" cy="18%" r="42%">
+      <stop offset="0%" stop-color="#3ea6ff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#3ea6ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M 64 0 L 0 0 0 64" fill="none" stroke="#ffffff" stroke-opacity="0.028" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <rect width="1280" height="720" fill="url(#grid)"/>
+  <rect width="1280" height="720" fill="url(#glowBlue)"/>
+  <rect width="1280" height="720" fill="url(#glowRed)"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <circle cx="640" cy="348" r="142" stroke-opacity="0.05" stroke-width="1.5"/>
+    <circle cx="640" cy="348" r="102" stroke-opacity="0.08" stroke-width="1.5"/>
+    <circle cx="640" cy="348" r="68" stroke="#ff0033" stroke-opacity="0.22" stroke-width="1.5" stroke-dasharray="6 8"/>
+  </g>
+  <g transform="translate(640 348)">
+    <rect x="-46" y="-32" width="92" height="64" rx="18" fill="#18181f" fill-opacity="0.92" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5"/>
+    <path d="M-11 -14 L17 0 L-11 14 Z" fill="#ff0033"/>
+  </g>
+  <rect x="0" y="716" width="1280" height="4" fill="#ff0033" fill-opacity="0.55"/>
+</svg>

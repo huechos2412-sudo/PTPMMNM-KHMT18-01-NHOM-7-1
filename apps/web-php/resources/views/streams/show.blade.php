@@ -31,9 +31,11 @@
             $isImage => 'Ảnh',
             default => 'Video mẫu',
         };
-        $posterUrl = $stream->thumbnail_path
+        $hasCustomThumbnail = ! empty($stream->thumbnail_path);
+        $posterUrl = $hasCustomThumbnail
             ? asset('storage/'.ltrim($stream->thumbnail_path, '/'))
             : asset('images/live-placeholder.svg');
+        $videoPosterAttr = $hasCustomThumbnail ? $posterUrl : null;
         $thresholdLevel = \App\Support\ModerationThresholdLevel::fromThreshold((float) $stream->spam_threshold);
         $statusLabels = [
             'published' => 'Đã duyệt',
@@ -42,8 +44,10 @@
         ];
         $commentsJsPath = public_path('js/comments.js');
         $chatEngagementJsPath = public_path('js/chat-engagement.js');
+        $ytPlayerJsPath = public_path('js/yt-player.js');
         $commentsJsVersion = file_exists($commentsJsPath) ? filemtime($commentsJsPath) : null;
         $chatEngagementJsVersion = file_exists($chatEngagementJsPath) ? filemtime($chatEngagementJsPath) : null;
+        $ytPlayerJsVersion = file_exists($ytPlayerJsPath) ? filemtime($ytPlayerJsPath) : null;
         $viewer = auth()->user();
         $canBlockUsers = $viewer?->can('manageBlocks', $stream->owner) ?? false;
         $showSubscriberNotice = ! $viewer
@@ -52,7 +56,10 @@
                 && ! $isSubscribed);
     @endphp
 
-    <a class="back-link" href="{{ route('streams.index') }}">← Tất cả phòng</a>
+    <a class="back-link" href="{{ route('streams.index') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        <span>Tất cả phòng</span>
+    </a>
     <div class="stream-layout" id="stream-app"
         data-poll-url="{{ route('streams.comments.poll', $stream) }}"
         data-store-url="{{ route('streams.comments.store', $stream) }}"
@@ -77,27 +84,163 @@
             <section class="watch-player" aria-label="Trình phát livestream">
                 @if ($isImage)
                     <img class="image-player" src="{{ $displaySource ?: asset('images/live-placeholder.svg') }}" alt="{{ $stream->title }}">
+                @elseif ($isLiveHls || $hasVodVideo)
+                    <div class="yt-player {{ $isLiveHls ? 'is-live-stream' : 'is-vod' }} is-paused is-controls-visible"
+                        data-yt-player
+                        data-is-live="{{ $isLiveHls ? '1' : '0' }}"
+                        data-has-poster="{{ $hasCustomThumbnail ? '1' : '0' }}"
+                        tabindex="0"
+                        role="region"
+                        aria-label="Trình phát video: {{ $stream->title }}">
+                        @if ($isLiveHls)
+                            <video class="video-player" controls playsinline preload="metadata"
+                                @if ($videoPosterAttr) poster="{{ $videoPosterAttr }}" @endif
+                                data-hls-url="{{ $sourceUrl }}"
+                                data-stream-live="1"
+                                data-fallback-url="{{ $posterUrl }}">
+                                Trình phát không hỗ trợ video.
+                            </video>
+                        @else
+                            <video class="video-player" controls playsinline preload="metadata"
+                                @if ($videoPosterAttr) poster="{{ $videoPosterAttr }}" @endif>
+                                <source src="{{ $displaySource }}" type="video/mp4">
+                                Trình phát không hỗ trợ video.
+                            </video>
+                        @endif
+
+                        <div class="yt-player-backdrop" aria-hidden="true"></div>
+                        <div class="yt-top-bar">
+                            <span class="yt-top-title">{{ $stream->title }}</span>
+                            @if ($isLiveHls)
+                                <button class="live-edge-button is-at-live" type="button" data-live-edge-button data-at-live="true" aria-label="Đang xem trực tiếp">
+                                    <span class="live-edge-dot" aria-hidden="true"></span>
+                                    <span data-live-edge-label>Trực tiếp</span>
+                                </button>
+                            @endif
+                        </div>
+
+                        @if ($isLiveHls)
+                            <p class="player-status is-connecting" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
+                            <button class="unmute-button" type="button" data-unmute-button hidden aria-label="Bật âm thanh">
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M23 9l-6 6M17 9l6 6"/></svg>
+                                <span>Bật tiếng</span>
+                            </button>
+                        @endif
+
+                        <div class="yt-spinner" data-yt-spinner hidden aria-hidden="true"></div>
+                        <div class="yt-flash" data-yt-flash hidden aria-hidden="true"></div>
+                        <div class="yt-error-overlay" data-yt-error hidden role="alert">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>
+                            <p data-yt-error-text>Không thể phát video này.</p>
+                        </div>
+
+                        <button class="yt-big-play" type="button" data-yt-big-play aria-label="Phát video">
+                            <svg viewBox="0 0 68 48" aria-hidden="true">
+                                <path class="yt-big-play-bg" d="M66.52 7.74c-.78-2.93-2.49-5.41-5.42-6.19C55.79.13 34 0 34 0S12.21.13 6.9 1.55c-2.93.78-4.63 3.26-5.42 6.19C.06 13.05 0 24 0 24s.06 10.95 1.48 16.26c.78 2.93 2.49 5.41 5.42 6.19C12.21 47.87 34 48 34 48s21.79-.13 27.1-1.55c2.93-.78 4.64-3.26 5.42-6.19C67.94 34.95 68 24 68 24s-.06-10.95-1.48-16.26z"/>
+                                <path class="yt-big-play-icon" d="M45 24L27 14v20"/>
+                            </svg>
+                        </button>
+
+                        <div class="yt-controls" data-yt-controls>
+                            <div class="yt-progress-wrap" data-yt-progress role="slider" tabindex="0"
+                                aria-label="Thanh tiến trình video" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0:00">
+                                <div class="yt-progress-tooltip" data-yt-tooltip hidden>0:00</div>
+                                <div class="yt-progress-track">
+                                    <div class="yt-progress-buffer" data-yt-buffer></div>
+                                    <div class="yt-progress-hover" data-yt-hover></div>
+                                    <div class="yt-progress-played" data-yt-played>
+                                        <span class="yt-progress-thumb" aria-hidden="true"></span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="yt-controls-row">
+                                <div class="yt-controls-left">
+                                    <button class="yt-btn yt-btn-play" type="button" data-yt-play aria-label="Phát (k)" title="Phát (k)">
+                                        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>
+                                        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+                                        <svg class="icon-replay" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-4.9 6H5.08A7 7 0 1 0 12 5z"/></svg>
+                                    </button>
+
+                                    <div class="yt-volume-group">
+                                        <button class="yt-btn yt-btn-mute" type="button" data-yt-mute aria-label="Tắt tiếng (m)" title="Tắt tiếng (m)">
+                                            <svg class="icon-vol-high" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                                            <svg class="icon-vol-low" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                                            <svg class="icon-vol-mute" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+                                        </button>
+                                        <div class="yt-volume-slider-wrap">
+                                            <input class="yt-volume-slider" type="range" data-yt-volume min="0" max="1" step="0.02" value="1" aria-label="Âm lượng">
+                                        </div>
+                                    </div>
+
+                                    @if ($isLiveHls)
+                                        <button class="yt-live-indicator is-at-live" type="button" data-yt-live-btn aria-label="Đang xem trực tiếp">
+                                            <span class="yt-live-dot" aria-hidden="true"></span>
+                                            <span data-yt-live-text>TRỰC TIẾP</span>
+                                        </button>
+                                    @else
+                                        <div class="yt-time" aria-label="Thời gian video">
+                                            <span data-yt-current>0:00</span>
+                                            <span class="yt-time-sep" aria-hidden="true">/</span>
+                                            <span data-yt-duration>0:00</span>
+                                        </div>
+                                    @endif
+                                </div>
+
+                                <div class="yt-controls-right">
+                                    <div class="yt-settings-wrap">
+                                        <button class="yt-btn yt-btn-settings" type="button" data-yt-settings-toggle aria-label="Cài đặt" title="Cài đặt" aria-haspopup="true" aria-expanded="false" aria-controls="yt-settings-menu">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                                        </button>
+                                        <div class="yt-settings-menu" id="yt-settings-menu" data-yt-settings-menu role="menu" hidden>
+                                            @if (! $isLiveHls)
+                                                <div class="yt-menu-section">
+                                                    <div class="yt-menu-label">Tốc độ phát</div>
+                                                    <div class="yt-speed-grid" role="group" aria-label="Tốc độ phát">
+                                                        @foreach ([0.5, 0.75, 1, 1.25, 1.5, 2] as $rate)
+                                                            <button class="yt-speed-option {{ $rate === 1 ? 'is-active' : '' }}" type="button" role="menuitemradio" aria-checked="{{ $rate === 1 ? 'true' : 'false' }}" data-yt-speed="{{ $rate }}">
+                                                                {{ $rate === 1 ? 'Chuẩn' : $rate.'×' }}
+                                                            </button>
+                                                        @endforeach
+                                                    </div>
+                                                </div>
+                                                <button class="yt-menu-row" type="button" role="menuitemcheckbox" aria-checked="false" data-yt-loop>
+                                                    <span>Lặp lại video</span>
+                                                    <span class="yt-toggle-pill" aria-hidden="true"></span>
+                                                </button>
+                                            @else
+                                                <div class="yt-menu-section">
+                                                    <div class="yt-menu-label">Chất lượng nguồn</div>
+                                                    <div class="yt-menu-static">Tự động (HLS)</div>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    </div>
+
+                                    <button class="yt-btn yt-btn-pip" type="button" data-yt-pip aria-label="Hình trong hình" title="Hình trong hình (i)" hidden>
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1" class="icon-fill"/></svg>
+                                    </button>
+
+                                    <button class="yt-btn yt-btn-theater" type="button" data-yt-theater aria-label="Chế độ rạp chiếu phim (t)" title="Chế độ rạp chiếu phim (t)" aria-pressed="false">
+                                        <svg class="icon-theater-enter" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/></svg>
+                                        <svg class="icon-theater-exit" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="6" width="14" height="12" rx="2"/></svg>
+                                    </button>
+
+                                    <button class="yt-btn yt-btn-fullscreen" type="button" data-yt-fullscreen aria-label="Toàn màn hình (f)" title="Toàn màn hình (f)">
+                                        <svg class="icon-fs-enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+                                        <svg class="icon-fs-exit" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 @else
-                    <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}"
-                        @if ($isHls)
-                            data-hls-url="{{ $sourceUrl }}"
-                            data-stream-live="{{ $stream->is_live ? '1' : '0' }}"
-                            data-fallback-url="{{ $posterUrl }}"
-                        @endif>
-                        @unless ($isHls)
-                            <source src="{{ $displaySource }}" type="video/mp4">
-                        @endunless
-                        Trình phát không hỗ trợ video.
-                    </video>
-                    <p class="player-status is-connecting" data-player-status role="status" aria-live="polite">Đang kết nối luồng HLS…</p>
-                @elseif ($hasVodVideo)
-                    <video class="video-player" controls playsinline preload="metadata" poster="{{ $posterUrl }}">
-                        <source src="{{ $displaySource }}" type="video/mp4">
-                        Trình phát không hỗ trợ video.
-                    </video>
-                @else
-                    <img class="image-player" src="{{ $posterUrl }}" alt="{{ $stream->title }}">
-                    <p class="player-status is-ended" role="status" aria-live="polite">Phiên live đã kết thúc (không có bản ghi xem lại)</p>
+                    <div class="yt-player is-ended-empty">
+                        <img class="image-player" src="{{ $posterUrl }}" alt="{{ $stream->title }}">
+                        <div class="yt-ended-scrim">
+                            <p class="player-status is-ended" role="status" aria-live="polite">Phiên live đã kết thúc (không có bản ghi xem lại)</p>
+                        </div>
+                    </div>
                 @endif
             </section>
 
@@ -419,13 +562,12 @@
                         <div class="comment-compose-fields">
                             <label class="sr-only" for="comment-body">Nội dung bình luận</label>
                             <div class="comment-input-row">
-                                <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." aria-describedby="comment-enter-help" required></textarea>
+                                <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." required></textarea>
                                 <button class="comment-submit" type="submit">Gửi</button>
                             </div>
                             <div class="comment-form-footer">
                                 <span id="comment-feedback" class="muted" role="status"></span>
                                 <span id="chat-poll-feedback" class="chat-poll-feedback" role="status" aria-live="polite" hidden></span>
-                                <span class="sr-only" id="comment-enter-help">Nhấn Enter để gửi; Shift+Enter để xuống dòng.</span>
                             </div>
                         </div>
                     </div>
@@ -529,6 +671,7 @@
 @endpush
 
 @push('scripts')
+    <script src="{{ asset('js/yt-player.js') }}{{ $ytPlayerJsVersion ? '?v='.$ytPlayerJsVersion : '' }}" defer></script>
     <script type="module" src="{{ asset('js/comments.js') }}{{ $commentsJsVersion ? '?v='.$commentsJsVersion : '' }}"></script>
     <script src="{{ asset('js/chat-engagement.js') }}{{ $chatEngagementJsVersion ? '?v='.$chatEngagementJsVersion : '' }}" defer></script>
 @endpush

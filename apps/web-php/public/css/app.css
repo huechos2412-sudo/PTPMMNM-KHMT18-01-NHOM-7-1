@@ -825,3 +825,735 @@ body[data-theme="light"] .comment-menu-item.is-danger, body[data-theme="light"] 
     .live-player-controls { left: 8px; right: 8px; top: 8px; }
     .live-edge-button, .unmute-button { font-size: 11px; padding: 6px 10px; }
 }
+
+/* YouTube-style watch player & back link */
+.back-link {
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--text);
+    display: inline-flex;
+    font-size: 13px;
+    font-weight: 600;
+    gap: 6px;
+    margin-bottom: 14px;
+    min-height: 34px;
+    padding: 0 14px 0 10px;
+    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+.back-link:hover {
+    background: var(--surface-raised);
+    border-color: var(--line);
+    color: var(--text);
+    text-decoration: none;
+}
+.back-link svg {
+    flex: 0 0 16px;
+    height: 16px;
+    width: 16px;
+}
+
+.watch-player {
+    background: #000;
+    border: 1px solid rgb(255 255 255 / 7%);
+    border-radius: 14px;
+    box-shadow: 0 18px 46px rgb(0 0 0 / 32%);
+    overflow: hidden;
+    position: relative;
+}
+:root[data-theme="light"] .watch-player {
+    border-color: rgb(0 0 0 / 8%);
+    box-shadow: 0 14px 36px rgb(0 0 0 / 14%);
+}
+
+.yt-player {
+    aspect-ratio: 16 / 9;
+    background: #050608;
+    color: #fff;
+    max-height: 74vh;
+    outline: none;
+    overflow: hidden;
+    position: relative;
+    user-select: none;
+    width: 100%;
+}
+.yt-player:focus-visible {
+    box-shadow: inset 0 0 0 2px rgb(62 166 255 / 80%);
+}
+.yt-player > .video-player {
+    aspect-ratio: auto;
+    background: transparent;
+    display: block;
+    height: 100%;
+    max-height: none;
+    object-fit: contain;
+    position: relative;
+    width: 100%;
+    z-index: 1;
+}
+.yt-player.is-fullscreen {
+    border-radius: 0;
+    height: 100vh;
+    max-height: none;
+    width: 100vw;
+}
+.yt-player.is-fullscreen > .video-player {
+    height: 100%;
+    width: 100%;
+}
+.yt-player:not(.is-controls-visible):not(.is-paused) {
+    cursor: none;
+}
+
+/* Sleek dark studio backdrop when no custom thumbnail is provided */
+.yt-player-backdrop {
+    background:
+        radial-gradient(ellipse 52% 48% at 50% 46%, rgb(255 0 51 / 16%) 0%, rgb(255 0 51 / 0%) 72%),
+        radial-gradient(ellipse 55% 50% at 15% 18%, rgb(62 166 255 / 12%) 0%, rgb(62 166 255 / 0%) 70%),
+        linear-gradient(135deg, #0b0d12 0%, #141824 52%, #0a0b0f 100%);
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+    transition: opacity 0.25s ease;
+    z-index: 0;
+}
+.yt-player[data-has-poster="1"] .yt-player-backdrop,
+.yt-player.has-started .yt-player-backdrop {
+    opacity: 0;
+}
+
+/* Top title & live bar */
+.yt-top-bar {
+    align-items: center;
+    background: linear-gradient(180deg, rgb(0 0 0 / 72%) 0%, rgb(0 0 0 / 32%) 55%, rgb(0 0 0 / 0%) 100%);
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    left: 0;
+    opacity: 0;
+    padding: 14px 18px 28px;
+    pointer-events: none;
+    position: absolute;
+    right: 0;
+    top: 0;
+    transition: opacity 0.22s ease;
+    z-index: 4;
+}
+.yt-player.is-controls-visible .yt-top-bar,
+.yt-player.is-paused .yt-top-bar,
+.yt-player.is-menu-open .yt-top-bar {
+    opacity: 1;
+}
+.yt-top-title {
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 0 1px 4px rgb(0 0 0 / 65%);
+    white-space: nowrap;
+}
+.yt-top-bar .live-edge-button {
+    pointer-events: auto;
+}
+.yt-player .player-status {
+    left: 16px;
+    top: 48px;
+    z-index: 5;
+}
+.yt-player .unmute-button {
+    bottom: 68px;
+    left: auto;
+    pointer-events: auto;
+    position: absolute;
+    right: 16px;
+    top: auto;
+    z-index: 6;
+}
+.yt-player .unmute-button svg {
+    fill: none;
+    height: 15px;
+    stroke: currentColor;
+    stroke-width: 2;
+    width: 15px;
+}
+
+/* Signature YouTube big center play button */
+.yt-big-play {
+    background: transparent !important;
+    border: 0;
+    border-radius: 16px;
+    cursor: pointer;
+    height: 56px;
+    left: 50%;
+    min-height: 0;
+    opacity: 0;
+    padding: 0;
+    pointer-events: none;
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%) scale(0.92);
+    transition: opacity 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    width: 80px;
+    z-index: 4;
+}
+.yt-player.is-paused .yt-big-play,
+.yt-player.is-ended .yt-big-play {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(-50%, -50%) scale(1);
+}
+.yt-player.is-buffering .yt-big-play {
+    opacity: 0;
+    pointer-events: none;
+}
+.yt-big-play svg {
+    display: block;
+    filter: drop-shadow(0 10px 26px rgb(0 0 0 / 55%));
+    height: 100%;
+    stroke: none;
+    width: 100%;
+}
+.yt-big-play-bg {
+    fill: rgb(20 20 24 / 86%);
+    transition: fill 0.18s ease;
+}
+.yt-big-play-icon {
+    fill: #fff;
+}
+.yt-player:hover .yt-big-play-bg,
+.yt-big-play:hover .yt-big-play-bg,
+.yt-big-play:focus-visible .yt-big-play-bg {
+    fill: #ff0033;
+}
+.yt-big-play:hover {
+    background: transparent !important;
+    transform: translate(-50%, -50%) scale(1.06);
+}
+.yt-big-play:active {
+    transform: translate(-50%, -50%) scale(0.97);
+}
+.yt-big-play:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 4px;
+}
+
+/* Buffering spinner & center flash */
+.yt-spinner {
+    animation: yt-spin 0.8s linear infinite;
+    border: 3px solid rgb(255 255 255 / 22%);
+    border-radius: 50%;
+    border-top-color: #fff;
+    height: 46px;
+    left: 50%;
+    margin: -23px 0 0 -23px;
+    pointer-events: none;
+    position: absolute;
+    top: 50%;
+    width: 46px;
+    z-index: 4;
+}
+@keyframes yt-spin {
+    to { transform: rotate(360deg); }
+}
+
+.yt-flash {
+    align-items: center;
+    background: rgb(0 0 0 / 62%);
+    border-radius: 50%;
+    color: #fff;
+    display: flex;
+    height: 62px;
+    justify-content: center;
+    left: 50%;
+    pointer-events: none;
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%) scale(0.8);
+    width: 62px;
+    z-index: 5;
+}
+.yt-flash.is-active {
+    animation: yt-flash-pop 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.yt-flash svg {
+    fill: #fff;
+    height: 26px;
+    stroke: none;
+    width: 26px;
+}
+@keyframes yt-flash-pop {
+    0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.8); }
+    100% { opacity: 0; transform: translate(-50%, -50%) scale(1.45); }
+}
+
+.yt-error-overlay {
+    align-items: center;
+    background: rgb(10 10 14 / 92%);
+    color: #f1f1f1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    inset: 0;
+    justify-content: center;
+    padding: 24px;
+    position: absolute;
+    text-align: center;
+    z-index: 7;
+}
+.yt-error-overlay[hidden] { display: none; }
+.yt-error-overlay svg {
+    color: #ff4d5e;
+    height: 36px;
+    width: 36px;
+}
+.yt-error-overlay p {
+    font-size: 14px;
+    font-weight: 500;
+    margin: 0;
+}
+
+.yt-ended-scrim {
+    align-items: center;
+    background: rgb(0 0 0 / 48%);
+    display: flex;
+    inset: 0;
+    justify-content: center;
+    padding: 16px;
+    position: absolute;
+}
+.yt-ended-scrim .player-status {
+    left: auto;
+    position: static;
+    top: auto;
+}
+
+/* Bottom YouTube-style control bar */
+.yt-controls {
+    background: linear-gradient(0deg, rgb(0 0 0 / 88%) 0%, rgb(0 0 0 / 56%) 48%, rgb(0 0 0 / 0%) 100%);
+    bottom: 0;
+    display: grid;
+    gap: 4px;
+    left: 0;
+    opacity: 0;
+    padding: 28px 12px 8px;
+    pointer-events: none;
+    position: absolute;
+    right: 0;
+    transform: translateY(4px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 5;
+}
+.yt-player.is-controls-visible .yt-controls,
+.yt-player.is-paused .yt-controls,
+.yt-player.is-menu-open .yt-controls,
+.yt-player.is-scrubbing .yt-controls {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+}
+
+/* Red seekbar with buffer, hover highlight & expanding scrubber dot */
+.yt-progress-wrap {
+    align-items: center;
+    cursor: pointer;
+    display: flex;
+    height: 16px;
+    outline: none;
+    position: relative;
+    touch-action: none;
+    width: 100%;
+}
+.yt-progress-wrap:focus-visible .yt-progress-track {
+    box-shadow: 0 0 0 2px #3ea6ff;
+}
+.yt-progress-track {
+    background: rgb(255 255 255 / 26%);
+    border-radius: 999px;
+    height: 3px;
+    overflow: visible;
+    position: relative;
+    transition: height 0.12s ease;
+    width: 100%;
+}
+.yt-progress-wrap:hover .yt-progress-track,
+.yt-player.is-scrubbing .yt-progress-track,
+.yt-progress-wrap:focus-visible .yt-progress-track {
+    height: 5px;
+}
+.yt-progress-buffer,
+.yt-progress-hover,
+.yt-progress-played {
+    border-radius: 999px;
+    bottom: 0;
+    left: 0;
+    position: absolute;
+    top: 0;
+}
+.yt-progress-buffer {
+    background: rgb(255 255 255 / 42%);
+    width: 0;
+}
+.yt-progress-hover {
+    background: rgb(255 255 255 / 55%);
+    width: 0;
+}
+.yt-progress-played {
+    background: #ff0033;
+    width: 0;
+}
+.yt-progress-thumb {
+    background: #ff0033;
+    border-radius: 50%;
+    box-shadow: 0 0 8px rgb(255 0 51 / 55%);
+    height: 13px;
+    position: absolute;
+    right: -6.5px;
+    top: 50%;
+    transform: translateY(-50%) scale(0);
+    transition: transform 0.14s ease;
+    width: 13px;
+}
+.yt-progress-wrap:hover .yt-progress-thumb,
+.yt-player.is-scrubbing .yt-progress-thumb,
+.yt-player.is-paused .yt-progress-thumb,
+.yt-progress-wrap:focus-visible .yt-progress-thumb {
+    transform: translateY(-50%) scale(1);
+}
+.yt-progress-tooltip {
+    backdrop-filter: blur(8px);
+    background: rgb(15 15 18 / 90%);
+    border: 1px solid rgb(255 255 255 / 14%);
+    border-radius: 6px;
+    bottom: 22px;
+    color: #fff;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    padding: 3px 7px;
+    pointer-events: none;
+    position: absolute;
+    transform: translateX(-50%);
+    white-space: nowrap;
+}
+.yt-progress-tooltip[hidden] { display: none; }
+
+/* Controls row & buttons */
+.yt-controls-row {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    min-height: 38px;
+}
+.yt-controls-left,
+.yt-controls-right {
+    align-items: center;
+    display: flex;
+    gap: 2px;
+}
+.yt-btn {
+    align-items: center;
+    background: transparent !important;
+    border: 0;
+    border-radius: 999px;
+    color: #fff !important;
+    cursor: pointer;
+    display: inline-flex;
+    height: 38px;
+    justify-content: center;
+    min-height: 0;
+    opacity: 0.92;
+    padding: 0;
+    transition: background-color 0.14s ease, opacity 0.14s ease, transform 0.12s ease;
+    width: 38px;
+}
+.yt-btn:hover {
+    background: rgb(255 255 255 / 14%) !important;
+    opacity: 1;
+}
+.yt-btn:active {
+    transform: scale(0.92);
+}
+.yt-btn:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 1px;
+}
+.yt-btn svg {
+    fill: none;
+    height: 22px;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.9;
+    width: 22px;
+}
+.yt-btn-play svg,
+.yt-btn-mute svg {
+    fill: currentColor;
+    stroke: none;
+}
+.yt-btn-mute .icon-vol-high path:nth-child(2),
+.yt-btn-mute .icon-vol-low path:nth-child(2),
+.yt-btn-mute .icon-vol-mute path:nth-child(2) {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+}
+.yt-btn-pip .icon-fill {
+    fill: currentColor;
+    stroke: none;
+}
+.yt-btn[hidden] { display: none; }
+
+/* Play / Pause / Replay icon toggling */
+.yt-btn-play .icon-pause,
+.yt-btn-play .icon-replay { display: none; }
+.yt-player.is-playing .yt-btn-play .icon-play { display: none; }
+.yt-player.is-playing .yt-btn-play .icon-pause { display: block; }
+.yt-player.is-ended .yt-btn-play .icon-play,
+.yt-player.is-ended .yt-btn-play .icon-pause { display: none; }
+.yt-player.is-ended .yt-btn-play .icon-replay { display: block; }
+
+/* Volume icon toggling & expanding slider */
+.yt-btn-mute .icon-vol-low,
+.yt-btn-mute .icon-vol-mute { display: none; }
+.yt-player[data-volume-state="low"] .yt-btn-mute .icon-vol-high { display: none; }
+.yt-player[data-volume-state="low"] .yt-btn-mute .icon-vol-low { display: block; }
+.yt-player[data-volume-state="mute"] .yt-btn-mute .icon-vol-high { display: none; }
+.yt-player[data-volume-state="mute"] .yt-btn-mute .icon-vol-mute { display: block; }
+
+.yt-volume-group {
+    align-items: center;
+    display: inline-flex;
+}
+.yt-volume-slider-wrap {
+    align-items: center;
+    display: inline-flex;
+    overflow: hidden;
+    transition: width 0.2s ease, opacity 0.2s ease, margin 0.2s ease;
+    width: 0;
+}
+.yt-volume-group:hover .yt-volume-slider-wrap,
+.yt-volume-group:focus-within .yt-volume-slider-wrap {
+    margin: 0 8px 0 2px;
+    width: 68px;
+}
+.yt-volume-slider {
+    appearance: none;
+    background: linear-gradient(90deg, #fff var(--yt-vol-pct, 100%), rgb(255 255 255 / 32%) var(--yt-vol-pct, 100%));
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+    height: 3px;
+    min-height: 0;
+    padding: 0;
+    width: 68px;
+}
+.yt-volume-slider::-webkit-slider-thumb {
+    appearance: none;
+    background: #fff;
+    border-radius: 50%;
+    height: 12px;
+    width: 12px;
+}
+.yt-volume-slider::-moz-range-thumb {
+    background: #fff;
+    border: 0;
+    border-radius: 50%;
+    height: 12px;
+    width: 12px;
+}
+
+/* Time & Live indicator */
+.yt-time {
+    color: rgb(255 255 255 / 92%);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    margin-left: 6px;
+    white-space: nowrap;
+}
+.yt-time-sep {
+    color: rgb(255 255 255 / 55%);
+    margin: 0 3px;
+}
+.yt-live-indicator {
+    align-items: center;
+    background: transparent !important;
+    border: 0;
+    border-radius: 999px;
+    color: #fff !important;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 11px;
+    font-weight: 700;
+    gap: 6px;
+    letter-spacing: 0.04em;
+    margin-left: 4px;
+    min-height: 0;
+    padding: 5px 9px;
+}
+.yt-live-indicator:hover {
+    background: rgb(255 255 255 / 14%) !important;
+}
+.yt-live-dot {
+    background: #ff0033;
+    border-radius: 50%;
+    box-shadow: 0 0 8px rgb(255 0 51 / 70%);
+    height: 7px;
+    width: 7px;
+}
+.yt-live-indicator.is-behind-live .yt-live-dot {
+    background: #9aa0a6;
+    box-shadow: none;
+}
+
+/* Theater & fullscreen icons */
+.yt-btn-theater .icon-theater-exit { display: none; }
+.yt-player.is-theater .yt-btn-theater .icon-theater-enter { display: none; }
+.yt-player.is-theater .yt-btn-theater .icon-theater-exit { display: block; }
+.yt-btn-fullscreen .icon-fs-exit { display: none; }
+.yt-player.is-fullscreen .yt-btn-fullscreen .icon-fs-enter { display: none; }
+.yt-player.is-fullscreen .yt-btn-fullscreen .icon-fs-exit { display: block; }
+
+/* Settings popover menu */
+.yt-settings-wrap {
+    position: relative;
+}
+.yt-btn-settings svg {
+    transition: transform 0.22s ease;
+}
+.yt-btn-settings[aria-expanded="true"] svg {
+    transform: rotate(35deg);
+}
+.yt-settings-menu {
+    backdrop-filter: blur(18px);
+    background: rgb(22 22 26 / 94%);
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 12px;
+    bottom: 48px;
+    box-shadow: 0 18px 40px rgb(0 0 0 / 55%);
+    color: #fff;
+    display: grid;
+    gap: 8px;
+    min-width: 228px;
+    padding: 12px;
+    position: absolute;
+    right: 0;
+    z-index: 12;
+}
+.yt-settings-menu[hidden] { display: none; }
+.yt-menu-section {
+    display: grid;
+    gap: 7px;
+}
+.yt-menu-label {
+    color: rgb(255 255 255 / 62%);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 0 2px;
+}
+.yt-menu-static {
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 2px;
+}
+.yt-speed-grid {
+    display: grid;
+    gap: 4px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.yt-speed-option {
+    background: rgb(255 255 255 / 8%) !important;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: rgb(255 255 255 / 88%) !important;
+    font-size: 12px;
+    font-weight: 600;
+    min-height: 30px;
+    padding: 4px 6px;
+}
+.yt-speed-option:hover {
+    background: rgb(255 255 255 / 16%) !important;
+}
+.yt-speed-option.is-active {
+    background: #ff0033 !important;
+    border-color: rgb(255 255 255 / 20%);
+    color: #fff !important;
+}
+.yt-menu-row {
+    align-items: center;
+    background: transparent !important;
+    border-radius: 8px;
+    border-top: 1px solid rgb(255 255 255 / 10%);
+    color: #fff !important;
+    display: flex;
+    font-size: 12.5px;
+    font-weight: 500;
+    justify-content: space-between;
+    min-height: 36px;
+    padding: 8px 6px 4px;
+    width: 100%;
+}
+.yt-menu-row:hover {
+    background: rgb(255 255 255 / 8%) !important;
+}
+.yt-toggle-pill {
+    background: rgb(255 255 255 / 24%);
+    border-radius: 999px;
+    height: 18px;
+    position: relative;
+    transition: background-color 0.18s ease;
+    width: 32px;
+}
+.yt-toggle-pill::after {
+    background: #fff;
+    border-radius: 50%;
+    content: "";
+    height: 14px;
+    left: 2px;
+    position: absolute;
+    top: 2px;
+    transition: transform 0.18s ease;
+    width: 14px;
+}
+.yt-menu-row.is-active .yt-toggle-pill {
+    background: #ff0033;
+}
+.yt-menu-row.is-active .yt-toggle-pill::after {
+    transform: translateX(14px);
+}
+
+/* Theater mode layout */
+@media (min-width: 1024px) {
+    .stream-layout.is-theater {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .stream-layout.is-theater .yt-player {
+        max-height: 76vh;
+    }
+    .stream-layout.is-theater .chat-panel {
+        height: 520px;
+        min-height: 380px;
+        position: relative;
+        top: auto;
+    }
+}
+
+@media (max-width: 640px) {
+    .yt-top-bar { padding: 10px 12px 22px; }
+    .yt-top-title { font-size: 13px; }
+    .yt-big-play { height: 48px; width: 68px; }
+    .yt-controls { padding: 20px 8px 6px; }
+    .yt-btn { height: 34px; width: 34px; }
+    .yt-btn svg { height: 20px; width: 20px; }
+    .yt-btn-theater { display: none; }
+    .yt-volume-slider-wrap { display: none; }
+    .yt-time { font-size: 11.5px; }
+}
