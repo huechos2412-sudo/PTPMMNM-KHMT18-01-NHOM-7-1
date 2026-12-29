@@ -51,6 +51,80 @@ class CommentPreFilterService
     }
 
     /**
+     * Critical self-harm / suicide encouragement patterns including the
+     * Vietnamese coded slang "44" ("tứ tử" -> "tự tử") ONLY in hostile or
+     * encouragement context (standalone "44", "44k", "44 tuổi", "1944" are allowed).
+     *
+     * @var list<string>
+     */
+    public const SELF_HARM_PATTERNS = [
+        '/(?<!\d)(?:đi|di|nên|nen|tự|tu|hãy|hay|kêu|keu|bảo|bao|thôi|thoi|mày|may|bạn|ban|cứ|cu|muốn|muon|định|dinh|chết|chet)\s+(?:mà\s+)?4[\W_]*4(?!\d)/iu',
+        '/(?<!\d)4[\W_]*4\s+(?:đi|di|luôn|luon|cho\s+rồi|cho\s+roi|ngay|đê|de|đi\s+bạn|đi\s+mày)(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])t[\W_]*ự[\W_]*t[\W_]*ử(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])t[\W_]*ử[\W_]*t[\W_]*ự(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])t[\W_]*ự[\W_]*s[\W_]*á[\W_]*t(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])(?:đi|di)\s+ch[\W_]*ế[\W_]*t(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])ch[\W_]*ế[\W_]*t\s+(?:đi|di)(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])nh[\W_]*ả[\W_]*y\s+c[\W_]*ầ[\W_]*u(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])tr[\W_]*e[\W_]*o\s+c[\W_]*ổ(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])u[\W_]*ố[\W_]*ng\s+thu[\W_]*ố[\W_]*c\s+s[\W_]*â[\W_]*u(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])đ[\W_]*ă[\W_]*ng\s+x[\W_]*u[\W_]*ấ[\W_]*t\s+kh[\W_]*ỏ[\W_]*i\s+(?:tr[\W_]*á[\W_]*i\s+đ[\W_]*ấ[\W_]*t|cu[\W_]*ộ[\W_]*c\s+đ[\W_]*ờ[\W_]*i|th[\W_]*ế\s+gi[\W_]*ớ[\W_]*i)(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])t[\W_]*ứ\s+t[\W_]*ử(?![\p{L}\p{N}])/iu',
+    ];
+
+    public static function containsSelfHarmOrThreatCode(string $body): bool
+    {
+        $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $body) ?? $body;
+        foreach (self::SELF_HARM_PATTERNS as $pattern) {
+            if (preg_match($pattern, $cleaned) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Common Vietnamese spoonerisms ("nói lái" / đảo vần) that disguise obscene
+     * insults (e.g. "ngôn lù" -> "ngu lồn", "lái cồn" -> "cái lồn",
+     * "bầu đuồi" -> "đầu buồi"). Diacritics are preserved where folding would
+     * collide with benign words ("lại còn", "lãi vốn", "củ bự").
+     *
+     * @var list<string>
+     */
+    public const SPOONERISM_PATTERNS = [
+        '/(?<![\p{L}\p{N}])ng[\W_]*ôn[\W_]+l[\W_]*ù(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])ng[\W_]*on[\W_]+l[\W_]*u(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])b[\W_]*ầu[\W_]+đ[\W_]*uồi(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])l[\W_]*ái[\W_]+c[\W_]*ồn(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])l[\W_]*ãi[\W_]+v[\W_]*ồn(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])m[\W_]*ịt[\W_]+đ[\W_]*ẹ(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])đ[\W_]*ẹ[\W_]+m[\W_]*ĩ(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])l[\W_]*ú[\W_]+b[\W_]*ồn(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])đ[\W_]*ù[\W_]+ng[\W_]*o(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])c[\W_]*ăn[\W_]+c[\W_]*ọc(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])c[\W_]*ắc[\W_]+c[\W_]*ủ(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])c[\W_]*ãi[\W_]+v[\W_]*ặc(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])ó[\W_]*c[\W_]+ch[\W_]*õ(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])đ[\W_]*ò[\W_]+ch[\W_]*ố(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])m[\W_]*ồn[\W_]+l[\W_]*ặt(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])c[\W_]*ồm[\W_]+m[\W_]*âm(?![\p{L}\p{N}])/iu',
+        '/(?<![\p{L}\p{N}])(?:đkm|dkm|clmm|dcm|dclm|dmm|cmm|vkl)(?![\p{L}\p{N}])/iu',
+    ];
+
+    public static function containsSpoonerismInsult(string $body): bool
+    {
+        $cleaned = preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $body) ?? $body;
+        foreach (self::SPOONERISM_PATTERNS as $pattern) {
+            if (preg_match($pattern, $cleaned) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Conservative local keyword/phrase signals that warrant holding a comment
      * in pending_review until async AI moderation evaluates it.
      * Never used to auto-hide or auto-ban directly.
@@ -143,6 +217,14 @@ class CommentPreFilterService
         $linkCount = self::countLinks($body);
         if ($linkCount >= 1) {
             $reasons[] = $linkCount >= 2 ? 'multiple_links' : 'link_detected';
+        }
+
+        if (self::containsSelfHarmOrThreatCode($body)) {
+            $reasons[] = 'self_harm_code';
+        }
+
+        if (self::containsSpoonerismInsult($body)) {
+            $reasons[] = 'spoonerism_insult';
         }
 
         foreach (self::SUSPICIOUS_PATTERNS as $pattern) {

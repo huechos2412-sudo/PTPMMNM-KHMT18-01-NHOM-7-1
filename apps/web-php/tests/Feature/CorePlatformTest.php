@@ -4131,4 +4131,68 @@ class CorePlatformTest extends TestCase
         $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NewSecurePass123!', $freshUser->password));
         $this->assertFalse(\Illuminate\Support\Facades\Hash::check('OldSecurePass123!', $freshUser->password));
     }
+
+    public function test_spoonerism_insults_are_deleted_immediately_and_banned_after_three_offenses(): void
+    {
+        config(['services.moderation.async' => true]);
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        foreach ([1, 2, 3] as $attempt) {
+            $this->actingAs($viewer)
+                ->withHeader('Idempotency-Key', 'spoonerism-'.$attempt)
+                ->postJson(route('streams.comments.store', $stream), ['body' => 'ngôn lù'])
+                ->assertCreated()
+                ->assertJsonPath('comment', null)
+                ->assertJsonPath('auto_blocked', false);
+
+            $deleted = Comment::withTrashed()->where('idempotency_key', 'spoonerism-'.$attempt)->firstOrFail();
+            $this->assertTrue($deleted->trashed());
+            $this->assertSame('hidden', $deleted->status);
+        }
+
+        $this->assertDatabaseMissing('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+        ]);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'spoonerism-4')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'bầu đuồi'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true);
+
+        $this->assertTrue(Comment::withTrashed()->where('idempotency_key', 'spoonerism-4')->firstOrFail()->trashed());
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+            'expires_at' => null,
+        ]);
+    }
+
+    public function test_self_harm_code_44_is_auto_deleted_and_permanently_banned(): void
+    {
+        config(['services.moderation.async' => true]);
+        $streamer = User::factory()->create(['role' => 'streamer']);
+        $viewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($streamer);
+
+        $this->actingAs($viewer)
+            ->withHeader('Idempotency-Key', 'self-harm-44')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'đi 44 đi'])
+            ->assertCreated()
+            ->assertJsonPath('comment', null)
+            ->assertJsonPath('auto_blocked', true);
+
+        $deleted = Comment::withTrashed()->where('idempotency_key', 'self-harm-44')->firstOrFail();
+        $this->assertTrue($deleted->trashed());
+        $this->assertSame('hidden', $deleted->status);
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $streamer->id,
+            'blocked_user_id' => $viewer->id,
+            'expires_at' => null,
+        ]);
+    }
 }

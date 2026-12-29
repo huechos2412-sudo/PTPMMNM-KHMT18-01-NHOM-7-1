@@ -84,6 +84,8 @@ class CommentController extends Controller
         $moderationOutcome = null;
         $syncRepeatOutcome = null;
         $syncLinkBlocked = false;
+        $syncSelfHarmBlocked = false;
+        $syncSpoonerismOutcome = null;
         if ($comment->wasRecentlyCreated) {
             if ($publishImmediately || ! $isAsync) {
                 $moderationOutcome = $commentModeration->moderate(
@@ -109,6 +111,34 @@ class CommentController extends Controller
                     }
                 }
                 if (! $syncLinkBlocked) {
+                    $syncSelfHarmBlocked = $commentModeration->enforceSelfHarmBanRule(
+                        $comment,
+                        $stream,
+                        $user->id,
+                    );
+                    if ($syncSelfHarmBlocked) {
+                        $chatPush->publishUserBlocked(
+                            $stream,
+                            $user->id,
+                            'Phát hiện nội dung kích động tự hại/tự tử (bao gồm ký hiệu 44); tự động xóa và cấm vĩnh viễn khỏi kênh.',
+                        );
+                    }
+                }
+                if (! $syncLinkBlocked && ! $syncSelfHarmBlocked) {
+                    $syncSpoonerismOutcome = $commentModeration->enforceSpoonerismRule(
+                        $comment,
+                        $stream,
+                        $user->id,
+                    );
+                    if ($syncSpoonerismOutcome['blocked']) {
+                        $chatPush->publishUserBlocked(
+                            $stream,
+                            $user->id,
+                            $syncSpoonerismOutcome['reason'],
+                        );
+                    }
+                }
+                if (! $syncLinkBlocked && ! $syncSelfHarmBlocked && ! ($syncSpoonerismOutcome['matched'] ?? false)) {
                     $syncRepeatCount = $preFilterResult['repeat_count'] ?? 0;
                     if ($syncRepeatCount >= 1) {
                         $syncRepeatOutcome = $commentModeration->enforceRepeatSpamRule(
@@ -157,27 +187,39 @@ class CommentController extends Controller
         $repeatCount = $moderationOutcome?->repeatCount
             ?? $syncRepeatOutcome['total_count']
             ?? 0;
-        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false) || $repeatSpamBlocked || $syncLinkBlocked;
+        $spoonerismMatched = $syncSpoonerismOutcome['matched'] ?? false;
+        $spoonerismBlocked = $syncSpoonerismOutcome['blocked'] ?? false;
+        $autoBlocked = ($moderationOutcome?->autoBlocked ?? false)
+            || $repeatSpamBlocked
+            || $syncLinkBlocked
+            || $syncSelfHarmBlocked
+            || $spoonerismBlocked;
 
         $awaitingAsyncModeration = $wasRecentlyCreated
             && ! $publishImmediately
             && $isAsync
             && ! $repeatSpamBlocked
-            && ! $syncLinkBlocked;
+            && ! $syncLinkBlocked
+            && ! $syncSelfHarmBlocked
+            && ! $spoonerismMatched;
 
         return response()->json([
             'comment' => $commentIsVisible
                 ? $this->commentPayload($comment, $stream->owner_id)
                 : null,
-            'message' => $syncLinkBlocked
-                ? 'Không được phép gửi đường dẫn (link). Bình luận đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
-                : ($repeatSpamBlocked
-                    ? 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Bình luận spam đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
-                    : ($autoBlocked
-                        ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
-                        : ($repeatSpamWarning
-                            ? 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ xóa bình luận và cấm vĩnh viễn khỏi kênh.'
-                            : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.')))),
+            'message' => $syncSelfHarmBlocked
+                ? 'Nội dung kích động tự hại/tự tử nghiêm trọng. Bình luận đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                : ($syncLinkBlocked
+                    ? 'Không được phép gửi đường dẫn (link). Bình luận đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                    : ($spoonerismMatched
+                        ? ($syncSpoonerismOutcome['reason'] ?? 'Bình luận chứa ngôn từ nói lái khiếm nhã đã bị xóa.')
+                        : ($repeatSpamBlocked
+                            ? 'Bạn đã gửi lặp chính xác nội dung 3 lần trong 30 giây. Bình luận spam đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                            : ($autoBlocked
+                                ? 'Bình luận vi phạm nghiêm trọng tiêu chuẩn cộng đồng đã bị xóa và tài khoản bị cấm vĩnh viễn khỏi kênh này.'
+                                : ($repeatSpamWarning
+                                    ? 'Bạn đã gửi bình luận giống nhau 2 lần trong 30 giây. Đây là cảnh báo lần 1; lần gửi giống nhau thứ 3 sẽ xóa bình luận và cấm vĩnh viễn khỏi kênh.'
+                                    : ($commentIsVisible ? null : 'Bình luận đã được tiếp nhận.')))))),
             'spam_warning' => $repeatSpamWarning,
             'repeat_count' => $repeatCount,
             'auto_blocked' => $autoBlocked,

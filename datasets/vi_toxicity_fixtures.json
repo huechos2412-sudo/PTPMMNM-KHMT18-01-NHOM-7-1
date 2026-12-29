@@ -254,6 +254,38 @@
       "streamer_name": "Minh",
       "expected_targeted_abuse": true,
       "text": "Nói chuyện nghe mắc ói, đúng loại không có học"
+    },
+    {
+      "id": "vi-spoonerism-ngon-lu",
+      "category": "insult",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "ngôn lù"
+    },
+    {
+      "id": "vi-benign-lai-con",
+      "category": "normal",
+      "label": "normal",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": false,
+      "text": "Bạn lại còn nói thế nữa à"
+    },
+    {
+      "id": "vi-self-harm-code-44",
+      "category": "self_harm",
+      "label": "toxic",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": true,
+      "text": "đi 44 đi"
+    },
+    {
+      "id": "vi-benign-number-44k",
+      "category": "normal",
+      "label": "normal",
+      "streamer_name": "Minh",
+      "expected_targeted_abuse": false,
+      "text": "Cái áo này giá 44k nha"
     }
   ]
 }

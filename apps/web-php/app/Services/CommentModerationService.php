@@ -76,6 +76,25 @@ class CommentModerationService
             );
         }
 
+        if ($this->enforceSelfHarmBanRule($comment, $stream, $authorId)) {
+            return new CommentModerationOutcome(
+                repeatSpamWarning: false,
+                autoBlocked: true,
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
+        }
+
+        $spoonerismOutcome = $this->enforceSpoonerismRule($comment, $stream, $authorId);
+        if ($spoonerismOutcome['matched']) {
+            return new CommentModerationOutcome(
+                repeatSpamWarning: ! $spoonerismOutcome['blocked'],
+                autoBlocked: $spoonerismOutcome['blocked'],
+                repeatSpamBlocked: false,
+                repeatCount: $repeatCount + 1,
+            );
+        }
+
         try {
             $recentHashes = $stream->comments()
                 ->where('id', '<', $comment->id)
@@ -406,6 +425,139 @@ class CommentModerationService
     }
 
     /**
+     * Immediately soft-delete self-harm / suicide encouragement or coded "44"
+     * ("tứ tử" -> "tự tử") comments and permanently ban authenticated viewers.
+     */
+    public function enforceSelfHarmBanRule(
+        Comment $comment,
+        Stream $stream,
+        ?int $authorId,
+    ): bool {
+        if (! CommentPreFilterService::containsSelfHarmOrThreatCode($comment->body)) {
+            return false;
+        }
+
+        $reason = 'Phát hiện nội dung kích động tự hại/tự tử (bao gồm ký hiệu 44); tự động xóa và cấm vĩnh viễn khỏi kênh.';
+
+        if ($authorId === null) {
+            $this->softDeleteSpamComment($comment, 'Tự động xóa bình luận kích động tự hại/tự tử.');
+            $comment->refresh();
+
+            return true;
+        }
+
+        $blocked = $this->applyAutomaticChannelBlock(
+            $comment,
+            $stream,
+            $authorId,
+            $reason,
+            expiresAt: null,
+            metadata: [
+                'source' => 'self_harm_rule',
+                'permanent' => true,
+            ],
+            hideComment: true,
+            deleteComment: true,
+        );
+
+        if ($blocked) {
+            $comment->refresh();
+        }
+
+        return $blocked;
+    }
+
+    /**
+     * Immediately soft-delete offensive Vietnamese spoonerisms ("nói lái" / đảo vần)
+     * and permanently ban authenticated viewer authors once violations exceed 3
+     * (default threshold: 4th offense within the rolling strike window).
+     *
+     * @return array{matched: bool, deleted: bool, blocked: bool, count: int, threshold: int, reason: ?string}
+     */
+    public function enforceSpoonerismRule(
+        Comment $comment,
+        Stream $stream,
+        ?int $authorId,
+    ): array {
+        if (! CommentPreFilterService::containsSpoonerismInsult($comment->body)) {
+            return [
+                'matched' => false,
+                'deleted' => false,
+                'blocked' => false,
+                'count' => 0,
+                'threshold' => (int) config('services.moderation.spoonerism_block_threshold', 4),
+                'reason' => null,
+            ];
+        }
+
+        $threshold = max(2, (int) config('services.moderation.spoonerism_block_threshold', 4));
+        $windowMinutes = max(1, (int) config('services.moderation.strike_window_minutes', 5));
+        $windowStart = ($comment->created_at ?? now())->copy()->subMinutes($windowMinutes);
+
+        $violationCount = 1;
+        if ($authorId !== null) {
+            $recentBodies = Comment::withTrashed()
+                ->where('stream_id', $stream->id)
+                ->where('user_id', $authorId)
+                ->where('id', '<', $comment->id)
+                ->where('created_at', '>=', $windowStart)
+                ->pluck('body');
+
+            foreach ($recentBodies as $recentBody) {
+                if (CommentPreFilterService::containsSpoonerismInsult((string) $recentBody)) {
+                    $violationCount++;
+                }
+            }
+        }
+
+        $deleteReason = 'Tự động xóa bình luận nói lái/đảo vần khiếm nhã.';
+        $this->softDeleteSpamComment($comment, $deleteReason);
+
+        $blocked = false;
+        $blockReason = null;
+        if ($authorId !== null && $violationCount >= $threshold) {
+            $blockReason = sprintf(
+                'Phát hiện ngôn từ nói lái/đảo vần khiếm nhã %d lần trong %d phút (vượt quá %d lần); tự động xóa và cấm vĩnh viễn khỏi kênh.',
+                $violationCount,
+                $windowMinutes,
+                $threshold - 1,
+            );
+            $blocked = $this->applyAutomaticChannelBlock(
+                $comment,
+                $stream,
+                $authorId,
+                $blockReason,
+                expiresAt: null,
+                metadata: [
+                    'source' => 'spoonerism_rule',
+                    'violation_count' => $violationCount,
+                    'threshold' => $threshold,
+                    'window_minutes' => $windowMinutes,
+                    'permanent' => true,
+                ],
+                hideComment: false,
+                deleteComment: false,
+            );
+        }
+
+        $comment->refresh();
+
+        return [
+            'matched' => true,
+            'deleted' => $comment->trashed(),
+            'blocked' => $blocked,
+            'count' => $violationCount,
+            'threshold' => $threshold,
+            'reason' => $blockReason ?? sprintf(
+                'Bình luận chứa ngôn từ nói lái khiếm nhã đã bị xóa (lần %d/%d). Vượt quá %d lần sẽ bị cấm vĩnh viễn khỏi kênh.',
+                $violationCount,
+                $threshold - 1,
+                $threshold - 1,
+            ),
+        ];
+    }
+
+    /**
      * Apply the deterministic 3-in-30s repeat spam rule (idempotent across sync + async calls).
      *
      * @return array{warning: bool, blocked: bool, total_count: int, reason: ?string}
@@ -508,7 +660,7 @@ class CommentModerationService
             $oldStatus = $comment->status;
             $newStatus = ($hideComment || $deleteComment) ? 'hidden' : $oldStatus;
             if ($hideComment || $deleteComment) {
-                $lockedComment = Comment::query()->lockForUpdate()->findOrFail($comment->id);
+                $lockedComment = Comment::withTrashed()->lockForUpdate()->findOrFail($comment->id);
                 $oldStatus = $lockedComment->status;
                 $lockedComment->forceFill(['status' => 'hidden'])->save();
                 if ($deleteComment && ! $lockedComment->trashed()) {

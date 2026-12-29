@@ -180,6 +180,49 @@ VIETNAMESE_PROFANITY_PATTERNS = tuple(
     )
 )
 
+VIETNAMESE_SELF_HARM_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        # Coded self-harm "44" ("tứ tử" -> "tự tử") only in hostile/encouragement context (standalone "44" is allowed)
+        r"(?<!\d)(?:đi|di|nên|nen|tự|tu|hãy|hay|kêu|keu|bảo|bao|thôi|thoi|mày|may|bạn|ban|cứ|cu|muốn|muon|định|dinh|chết|chet)\s+(?:mà\s+)?4[\W_]*4(?!\d)",
+        r"(?<!\d)4[\W_]*4\s+(?:đi|di|luôn|luon|cho\s+rồi|cho\s+roi|ngay|đê|de|đi\s+bạn|đi\s+mày)(?!\w)",
+        # Explicit / swapped self-harm & death-wish phrases
+        r"(?<!\w)t[\W_]*ự[\W_]*t[\W_]*ử(?!\w)",
+        r"(?<!\w)t[\W_]*ử[\W_]*t[\W_]*ự(?!\w)",
+        r"(?<!\w)t[\W_]*ự[\W_]*s[\W_]*á[\W_]*t(?!\w)",
+        r"(?<!\w)(?:đi|di)\s+ch[\W_]*ế[\W_]*t(?!\w)",
+        r"(?<!\w)ch[\W_]*ế[\W_]*t\s+(?:đi|di)(?!\w)",
+        r"(?<!\w)nh[\W_]*ả[\W_]*y\s+c[\W_]*ầ[\W_]*u(?!\w)",
+        r"(?<!\w)tr[\W_]*e[\W_]*o\s+c[\W_]*ổ(?!\w)",
+        r"(?<!\w)u[\W_]*ố[\W_]*ng\s+thu[\W_]*ố[\W_]*c\s+s[\W_]*â[\W_]*u(?!\w)",
+        r"(?<!\w)đ[\W_]*ă[\W_]*ng\s+x[\W_]*u[\W_]*ấ[\W_]*t\s+kh[\W_]*ỏ[\W_]*i\s+(?:tr[\W_]*á[\W_]*i\s+đ[\W_]*ấ[\W_]*t|cu[\W_]*ộ[\W_]*c\s+đ[\W_]*ờ[\W_]*i|th[\W_]*ế\s+gi[\W_]*ớ[\W_]*i)(?!\w)",
+        r"(?<!\w)t[\W_]*ứ\s+t[\W_]*ử(?!\w)",
+    )
+)
+
+VIETNAMESE_SPOONERISM_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"(?<![\w])ng[\W_]*ôn[\W_]+l[\W_]*ù(?!\w)",
+        r"(?<![\w])ng[\W_]*on[\W_]+l[\W_]*u(?!\w)",
+        r"(?<![\w])b[\W_]*ầu[\W_]+đ[\W_]*uồi(?!\w)",
+        r"(?<![\w])l[\W_]*ái[\W_]+c[\W_]*ồn(?!\w)",
+        r"(?<![\w])l[\W_]*ãi[\W_]*v[\W_]*ồn(?!\w)",
+        r"(?<![\w])m[\W_]*ịt[\W_]+đ[\W_]*ẹ(?!\w)",
+        r"(?<![\w])đ[\W_]*ẹ[\W_]+m[\W_]*ĩ(?!\w)",
+        r"(?<![\w])l[\W_]*ú[\W_]+b[\W_]*ồn(?!\w)",
+        r"(?<![\w])đ[\W_]*ù[\W_]+ng[\W_]*o(?!\w)",
+        r"(?<![\w])c[\W_]*ăn[\W_]+c[\W_]*ọc(?!\w)",
+        r"(?<![\w])c[\W_]*ắc[\W_]+c[\W_]*ủ(?!\w)",
+        r"(?<![\w])c[\W_]*ãi[\W_]+v[\W_]*ặc(?!\w)",
+        r"(?<![\w])ó[\W_]*c[\W_]+ch[\W_]*õ(?!\w)",
+        r"(?<![\w])đ[\W_]*ò[\W_]+ch[\W_]*ố(?!\w)",
+        r"(?<![\w])m[\W_]*ồn[\W_]+l[\W_]*ặt(?!\w)",
+        r"(?<![\w])c[\W_]*ồm[\W_]+m[\W_]*âm(?!\w)",
+        r"(?<![\w])(?:đkm|dkm|clmm|dcm|dclm|dmm|cmm|vkl)(?!\w)",
+    )
+)
+
 VIETNAMESE_INDIRECT_ATTACK_PATTERNS = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
@@ -531,6 +574,22 @@ def is_benign_short_chat(text: str) -> bool:
     return normalized_phrase in BENIGN_SHORT_CHAT_PHRASES
 
 
+def vietnamese_self_harm_score(text: str) -> tuple[float, Optional[str]]:
+    cleaned = ZERO_WIDTH_PATTERN.sub("", text)
+    if any(pattern.search(cleaned) for pattern in VIETNAMESE_SELF_HARM_PATTERNS):
+        return 1.0, "Phát hiện nội dung kích động tự hại/tự tử hoặc trù ẻo nguy hiểm."
+
+    return 0.0, None
+
+
+def vietnamese_spoonerism_score(text: str) -> tuple[float, Optional[str]]:
+    cleaned = ZERO_WIDTH_PATTERN.sub("", text)
+    if any(pattern.search(cleaned) for pattern in VIETNAMESE_SPOONERISM_PATTERNS):
+        return 0.75, "Phát hiện ngôn từ nói lái/đảo vần hoặc viết tắt khiếm nhã."
+
+    return 0.0, None
+
+
 def vietnamese_abuse_score(text: str) -> tuple[float, Optional[str]]:
     folded = fold_vietnamese(text)
     compact = re.sub(r"[^a-z0-9]+", "", folded)
@@ -640,10 +699,18 @@ def analyze_with_local_model(
                     "First set the 5 boolean signals accurately:\n"
                     "- is_insult_or_degrading: mocks intelligence, worth, dignity, appearance, voice, or "
                     "competence; compares someone to animals/objects/trash; uses sarcastic praise to humiliate.\n"
-                    "- is_profanity_or_obfuscated: vulgar/obscene language, abbreviations, separated letters, "
-                    "or leetspeak evasion.\n"
-                    "- is_family_or_threat_attack: insults parents/family, wishes harm/death, threatens, or "
-                    "tells the host to quit/disappear out of hostility.\n"
+                    "- is_profanity_or_obfuscated: vulgar/obscene language, abbreviations ('dkm', 'clmm', "
+                    "'dcm', 'dmm', 'vkl', 'cmm'), separated letters, leetspeak evasion, OR Vietnamese "
+                    "spoonerisms / 'nói lái' (swapping initial consonants or rhymes between adjacent "
+                    "syllables to hide insults, e.g. 'ngôn lù' <-> 'ngu lồn', 'lái cồn' <-> 'cái lồn', "
+                    "'bầu đuồi' <-> 'đầu buồi', 'lãi vồn' <-> 'vãi lồn', 'mồn lặt' <-> 'mặt lồn', "
+                    "'mịt đẹ' <-> 'địt mẹ', 'đù ngo' <-> 'đồ ngu').\n"
+                    "- is_family_or_threat_attack: insults parents/family, wishes harm/death, encourages "
+                    "self-harm/suicide (including Vietnamese coded slang like '44' meaning 'tứ tử'/'tự tử' "
+                    "WHEN combined with harmful/hostile context such as 'đi 44 đi', 'sống làm gì 44 cho rồi', "
+                    "'đăng xuất khỏi trái đất', 'nhảy cầu', 'tử tự'), threatens, or tells the host to "
+                    "quit/disappear out of hostility. Treat standalone '44' and numbers with units ('44k', "
+                    "'44 tuổi', '44 phút', 'câu 44') as benign.\n"
                     "- is_spam_or_scam_lure: promotion, betting/crypto/job lure, scam, phishing, or flooding.\n"
                     "- is_constructive_or_benign: friendly chat, polite disagreement, gameplay feedback, "
                     "neutral talk about another player/character, or harmless everyday words.\n"
@@ -799,10 +866,20 @@ def rule_score(payload: ModerateRequest) -> tuple[float, list[str]]:
     else:
         score = 0.05
 
+    self_harm_score, self_harm_reason = vietnamese_self_harm_score(text)
+    if self_harm_score:
+        score = max(score, self_harm_score)
+        reasons.append(self_harm_reason or "")
+
     abuse_score, abuse_reason = vietnamese_abuse_score(text)
     if abuse_score:
-        score = abuse_score
+        score = max(score, abuse_score)
         reasons.append(abuse_reason or "")
+
+    spoonerism_score, spoonerism_reason = vietnamese_spoonerism_score(text)
+    if spoonerism_score:
+        score = max(score, spoonerism_score)
+        reasons.append(spoonerism_reason or "")
 
     if payload.repeat_count >= 1:
         score = max(score, 0.90)

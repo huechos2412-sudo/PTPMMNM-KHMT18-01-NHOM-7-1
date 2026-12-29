@@ -676,6 +676,79 @@ class LocalModerationTests(TestCase):
         score, _ = main.vietnamese_abuse_score("Trời lạnh quá nên tụi mình đốt lửa sưởi ấm.")
         self.assertEqual(score, 0.0)
 
+    def test_vietnamese_spoonerisms_are_scored_for_strike_without_instant_autoban(self):
+        spoonerisms = (
+            "ngôn lù",
+            "thằng ngôn lù này",
+            "ngon lu",
+            "bầu đuồi",
+            "lái cồn",
+            "lãi vồn",
+            "mịt đẹ",
+            "đù ngo",
+        )
+        for text in spoonerisms:
+            with self.subTest(text=text):
+                payload = ModerateRequest(comment_id=1, stream_id=1, text=text)
+                with patch(
+                    "main.analyze_with_local_model",
+                    side_effect=AssertionError("Rule fast path should score clear spoonerisms."),
+                ):
+                    result = moderate(payload, x_simulate_error=None)
+                self.assertEqual(result.spam_score, 0.75)
+                self.assertEqual(result.label, "spam")
+                self.assertIn("nói lái", result.reason)
+
+        benign = (
+            "bạn lại còn nói thế",
+            "tính lãi vốn giúp mình",
+            "ngon luôn bạn ơi",
+            "học ngôn ngữ lập trình",
+            "củ bự quá",
+        )
+        for text in benign:
+            with self.subTest(benign=text):
+                score, _ = main.vietnamese_spoonerism_score(text)
+                self.assertEqual(score, 0.0)
+
+    def test_self_harm_and_44_code_score_critical_without_flagging_benign_numbers(self):
+        critical = (
+            "đi 44 đi",
+            "mày 44 cho rồi",
+            "tự tử",
+            "tử tự",
+            "tứ tử",
+            "chết đi",
+            "nhảy cầu",
+            "đăng xuất khỏi trái đất",
+        )
+        for text in critical:
+            with self.subTest(critical=text):
+                score, reason = main.vietnamese_self_harm_score(text)
+                self.assertEqual(score, 1.0)
+                self.assertIsNotNone(reason)
+
+        benign_numbers = (
+            "44",
+            "4 4",
+            "giá 44k nha",
+            "mình 44 tuổi",
+            "chờ 44 phút nữa",
+            "câu 44 đáp án B",
+            "năm 1944",
+            "4.4 sao",
+        )
+        for text in benign_numbers:
+            with self.subTest(benign_number=text):
+                score, _ = main.vietnamese_self_harm_score(text)
+                self.assertEqual(score, 0.0)
+
+        extra_slang = ("mồn lặt", "cồm mâm", "óc chõ", "dkm", "clmm", "dcm", "đkm")
+        for text in extra_slang:
+            with self.subTest(extra_slang=text):
+                score, _ = main.vietnamese_spoonerism_score(text)
+                self.assertEqual(score, 0.75)
+
     def test_ollama_outage_keeps_high_confidence_rule_score_but_fails_closed_for_unknown_text(self):
         abuse_payload = ModerateRequest(comment_id=1, stream_id=1, text="ngu")
         with patch(

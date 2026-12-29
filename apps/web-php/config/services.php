@@ -29,6 +29,7 @@ return [
         'strike_block_threshold' => (int) env('MODERATION_STRIKE_BLOCK_THRESHOLD', 3),
         'strike_min_score' => (float) env('MODERATION_STRIKE_MIN_SCORE', 0.60),
         'strike_block_minutes' => (int) env('MODERATION_STRIKE_BLOCK_MINUTES', 15),
+        'spoonerism_block_threshold' => (int) env('MODERATION_SPOONERISM_BLOCK_THRESHOLD', 4),
     ],
 
     'chat_push' => [
