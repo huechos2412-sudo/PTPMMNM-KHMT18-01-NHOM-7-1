@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ContentActionLog;
 use App\Models\Stream;
+use App\Services\ChatPushService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -43,19 +44,26 @@ class StreamContentController extends Controller
         return back()->with('status', 'Nội dung đã được hiển thị công khai.');
     }
 
-    public function destroy(Stream $stream): RedirectResponse
+    public function destroy(Stream $stream, ChatPushService $chatPush): RedirectResponse
     {
         $this->authorize('delete', $stream);
 
-        DB::transaction(function () use ($stream): void {
+        $endedStream = DB::transaction(function () use ($stream): ?Stream {
             $lockedStream = Stream::query()->lockForUpdate()->findOrFail($stream->id);
+            $wasLive = $lockedStream->status === 'live' || (bool) $lockedStream->is_live;
             $lockedStream->update(['is_live' => false, 'status' => 'ended']);
             $this->writeAudit($lockedStream, 'delete');
             $lockedStream->delete();
+
+            return $wasLive ? $lockedStream : null;
         });
 
+        if ($endedStream !== null) {
+            $chatPush->publishStreamStatus($endedStream);
+        }
+
         return redirect()->route('channels.show', $stream->owner_id)
-            ->with('status', 'Nội dung đã được xóa mềm và ghi nhật ký.');
+            ->with('status', 'Đã xóa video/livestream khỏi kênh.');
     }
 
     private function writeAudit(Stream $stream, string $action): void

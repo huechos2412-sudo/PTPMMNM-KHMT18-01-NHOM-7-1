@@ -12,6 +12,7 @@ use App\Http\Controllers\ModerationController;
 use App\Http\Controllers\ModerationHealthController;
 use App\Http\Controllers\ModerationHistoryController;
 use App\Http\Controllers\ModerationQueueController;
+use App\Http\Controllers\ProfileSettingsController;
 use App\Http\Controllers\StreamContentController;
 use App\Http\Controllers\StreamController;
 use Illuminate\Support\Facades\Route;
@@ -54,6 +55,9 @@ Route::middleware('guest')->group(function (): void {
 
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
+    Route::get('/settings/profile', [ProfileSettingsController::class, 'edit'])->name('profile.edit');
+    Route::put('/settings/profile', [ProfileSettingsController::class, 'update'])->name('profile.update');
+    Route::put('/settings/profile/password', [ProfileSettingsController::class, 'updatePassword'])->name('profile.password.update');
     Route::post('/channels/{streamer}/subscribe', [ChannelController::class, 'subscribe'])
         ->whereNumber('streamer')
         ->name('channels.subscribe');

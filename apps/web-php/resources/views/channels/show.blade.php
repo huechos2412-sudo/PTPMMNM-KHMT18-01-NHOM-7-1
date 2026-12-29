@@ -3,69 +3,29 @@
 @section('title', $streamer->name.' · Kênh LiveGuard')
 
 @section('content')
-    <section class="channel-banner" aria-label="Ảnh bìa kênh"></section>
-    <section class="channel-profile">
-        <span class="channel-avatar channel-avatar-large" aria-hidden="true"
-            style="background-color: {{ \App\Support\AvatarColor::for($streamer->id, $streamer->name) }}">{{ mb_strtoupper(mb_substr($streamer->name, 0, 1)) }}</span>
-        <div class="channel-profile-copy">
-            <h1>{{ $streamer->name }}</h1>
-            <p>
-                {{ number_format($streamer->subscribers_count) }} người đăng ký
-                · {{ number_format($totalStreamsCount ?? $streams->total()) }} phòng
-                · <span class="{{ $isLive ? 'stat-live-viewers' : '' }}">{{ $isLive ? 'Đang trực tiếp' : 'Chưa phát trực tiếp' }}</span>
-            </p>
-        </div>
-        <div class="channel-profile-actions">
-            @if ($isOwner)
-                @can('create', \App\Models\Stream::class)
-                    <a class="button" href="{{ route('streams.create') }}">Phát trực tiếp</a>
-                @endcan
-            @endif
-            @can('manageBlocks', $streamer)
-                <a class="button button-quiet" href="{{ route('channels.blocks.index', $streamer) }}">Người dùng đã chặn</a>
-            @endcan
-            @if (! $isOwner)
-                @if (auth()->check())
-                    @if ($isSubscribed)
-                        <form method="POST" action="{{ route('channels.unsubscribe', $streamer) }}">
-                            @csrf
-                            @method('DELETE')
-                            <button class="small-button" type="submit">Đã đăng ký</button>
-                        </form>
-                    @else
-                        <form method="POST" action="{{ route('channels.subscribe', $streamer) }}">
-                            @csrf
-                            <button class="button" type="submit">Đăng ký</button>
-                        </form>
-                    @endif
-                @else
-                    <a class="button" href="{{ route('login') }}">Đăng ký</a>
-                @endif
-            @endif
-        </div>
-    </section>
-
-    <nav class="channel-tabs" aria-label="Nội dung kênh">
-        <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'home']) }}" @class(['active' => $tab === 'home'])>Trang chủ / Tất cả</a>
-        <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'live']) }}" @class(['active' => $tab === 'live'])>Trực tiếp</a>
-        <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'videos']) }}" @class(['active' => $tab === 'videos'])>Video</a>
-        <a href="{{ route('channels.show', ['streamer' => $streamer, 'tab' => 'about']) }}" @class(['active' => $tab === 'about'])>Giới thiệu</a>
-        @can('manageBlocks', $streamer)
-            <a href="{{ route('channels.blocks.index', $streamer) }}">Người dùng bị chặn</a>
-        @endcan
-    </nav>
-
-    @if ($canManage)
-        <section class="channel-block-form">
-            <p>Quản lý nội dung của kênh. Khi xóa, nội dung được xóa mềm và ghi audit log.</p>
-        </section>
-    @endif
+    @include('channels.partials.header', [
+        'streamer' => $streamer,
+        'activeTab' => $tab,
+        'totalStreamsCount' => $totalStreamsCount ?? $streams->total(),
+        'isLive' => $isLive,
+        'isOwner' => $isOwner,
+        'isSubscribed' => $isSubscribed,
+    ])
 
     @if ($tab === 'about')
         <section class="channel-about">
-            <h2>Giới thiệu</h2>
-            <p>Kênh LiveGuard của {{ $streamer->name }}.</p>
-            <p>Tham gia ngày {{ $streamer->created_at->format('d/m/Y') }} · {{ number_format($streamer->subscribers_count) }} người đăng ký.</p>
+            <div class="channel-about-header">
+                <h2>Giới thiệu</h2>
+                @if ($isOwner)
+                    <a class="small-button" href="{{ route('profile.edit') }}">Chỉnh sửa giới thiệu</a>
+                @endif
+            </div>
+            @if (filled($streamer->bio))
+                <p class="channel-about-bio">{{ $streamer->bio }}</p>
+            @else
+                <p>Kênh LiveGuard của {{ $streamer->name }}.</p>
+            @endif
+            <p class="muted">Tham gia ngày {{ $streamer->created_at->format('d/m/Y') }} · {{ number_format($streamer->subscribers_count) }} người đăng ký.</p>
         </section>
     @elseif ($streams->isNotEmpty())
         <section class="channel-video-grid" aria-label="Video và livestream của kênh">
@@ -133,7 +93,12 @@
                                         @endif
                                     @endcan
                                     @can('delete', $stream)
-                                        <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('Bạn có chắc muốn xóa nội dung này?')">
+                                        @php
+                                            $deleteConfirmMessage = $isLiveStream
+                                                ? 'Phiên livestream này đang phát trực tiếp. Xóa sẽ kết thúc và gỡ video khỏi kênh. Bạn có chắc muốn xóa?'
+                                                : 'Bạn có chắc muốn xóa video/livestream này khỏi kênh?';
+                                        @endphp
+                                        <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('{{ $deleteConfirmMessage }}')">
                                             @csrf
                                             @method('DELETE')
                                             <button class="danger-button" type="submit">Xóa</button>

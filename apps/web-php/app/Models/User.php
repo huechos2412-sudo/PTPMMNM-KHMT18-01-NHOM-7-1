@@ -25,6 +25,9 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'avatar_path',
+        'banner_path',
+        'bio',
     ];
 
     /**
@@ -110,6 +113,30 @@ class User extends Authenticatable
                     ->orWhere('channel_blocks.expires_at', '>', now());
             })
             ->withTimestamps();
+    }
+
+    public function avatarUrl(): ?string
+    {
+        $path = trim((string) $this->avatar_path);
+        if ($path === '') {
+            return null;
+        }
+
+        return str_starts_with($path, 'http://') || str_starts_with($path, 'https://')
+            ? $path
+            : asset('storage/'.ltrim($path, '/'));
+    }
+
+    public function bannerUrl(): ?string
+    {
+        $path = trim((string) $this->banner_path);
+        if ($path === '') {
+            return null;
+        }
+
+        return str_starts_with($path, 'http://') || str_starts_with($path, 'https://')
+            ? $path
+            : asset('storage/'.ltrim($path, '/'));
     }
 
     public function hasRole(string ...$roles): bool

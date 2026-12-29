@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="{{ asset('css/app.css') }}{{ $appCssVersion ? '?v='.$appCssVersion : '' }}">
     @stack('head')
 </head>
-<body data-theme="dark">
+<body data-theme="dark" class="@yield('body_class')">
     <header class="yt-header">
         <div class="yt-header-left">
             <button class="icon-button sidebar-toggle" type="button" aria-label="Thu gọn hoặc mở rộng thanh bên" aria-expanded="true">
@@ -127,12 +127,18 @@
             @endif
             @auth
                 <div class="account-menu">
+                    @php $headerAvatarUrl = auth()->user()->avatarUrl(); @endphp
                     <button class="header-avatar account-toggle" type="button" aria-label="Mở menu tài khoản" aria-expanded="false" aria-controls="account-dropdown" title="{{ auth()->user()->name }}">
-                        {{ mb_substr(auth()->user()->name, 0, 1) }}
+                        @if ($headerAvatarUrl)
+                            <img class="avatar-img" src="{{ $headerAvatarUrl }}" alt="{{ auth()->user()->name }}">
+                        @else
+                            {{ mb_substr(auth()->user()->name, 0, 1) }}
+                        @endif
                     </button>
                     <div class="account-dropdown" id="account-dropdown" hidden>
                         <p class="account-name">{{ auth()->user()->name }}</p>
                         <a href="{{ route('channels.show', auth()->user()) }}">Kênh của tôi</a>
+                        <a href="{{ route('profile.edit') }}">Cài đặt</a>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
                             <button type="submit">Đăng xuất</button>
@@ -176,9 +182,16 @@
             @forelse (($sidebarChannels ?? collect()) as $channel)
                 @php
                     $isChannelActive = request()->routeIs('channels.show') && request()->route('streamer')?->id === $channel->id;
+                    $sidebarChannelAvatar = $channel->avatarUrl();
                 @endphp
                 <a class="sidebar-channel {{ $isChannelActive ? 'active' : '' }}" href="{{ route('channels.show', $channel) }}" title="{{ $channel->name }}" @if ($isChannelActive) aria-current="page" @endif>
-                    <span class="channel-avatar-mini" style="background-color: {{ \App\Support\AvatarColor::for($channel->id, $channel->name) }}">{{ mb_strtoupper(mb_substr($channel->name, 0, 1)) }}</span>
+                    <span class="channel-avatar-mini" style="background-color: {{ \App\Support\AvatarColor::for($channel->id, $channel->name) }}">
+                        @if ($sidebarChannelAvatar)
+                            <img class="avatar-img" src="{{ $sidebarChannelAvatar }}" alt="">
+                        @else
+                            {{ mb_strtoupper(mb_substr($channel->name, 0, 1)) }}
+                        @endif
+                    </span>
                     <span>{{ $channel->name }}</span>
                     @if ($channel->live_streams_count > 0)<i class="live-dot" title="Đang phát trực tiếp" aria-label="Đang phát trực tiếp"></i>@endif
                 </a>

@@ -20,14 +20,12 @@ class StreamPolicy
 
     public function hide(User $user, Stream $stream): bool
     {
-        return $user->hasRole('admin')
-            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+        return $user->hasRole('admin') || $stream->owner_id === $user->id;
     }
 
     public function delete(User $user, Stream $stream): bool
     {
-        return $user->hasRole('admin')
-            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+        return $user->hasRole('admin') || $stream->owner_id === $user->id;
     }
 
     public function inspectModeration(User $user, Stream $stream): bool

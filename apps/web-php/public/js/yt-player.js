@@ -171,19 +171,25 @@
             }
         };
 
-        const getLiveEdgePosition = () => {
+        const getSeekableRange = () => {
             try {
                 if (video.seekable && video.seekable.length > 0) {
+                    const start = video.seekable.start(0);
                     const end = video.seekable.end(video.seekable.length - 1);
-                    if (Number.isFinite(end) && end > 0) return end;
+                    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+                        return { start, end };
+                    }
                 }
             } catch {
                 // Ignore transient seekable errors
             }
             try {
                 if (video.buffered && video.buffered.length > 0) {
+                    const start = video.buffered.start(0);
                     const end = video.buffered.end(video.buffered.length - 1);
-                    if (Number.isFinite(end) && end > 0) return end;
+                    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+                        return { start, end };
+                    }
                 }
             } catch {
                 // Ignore transient buffered errors
@@ -191,9 +197,14 @@
             return null;
         };
 
+        const getLiveEdgePosition = () => getSeekableRange()?.end ?? null;
+
         const updateLiveState = () => {
             if (!isLive()) return;
-            const edge = getLiveEdgePosition();
+            const range = getSeekableRange();
+            const edge = range?.end ?? null;
+            const start = range?.start ?? 0;
+            const windowSpan = edge !== null ? Math.max(0, edge - start) : 0;
             const behind = edge !== null ? Math.max(0, edge - video.currentTime) : 0;
             const atLive = !video.paused && (edge === null || behind <= 6);
             if (liveBtn) {
@@ -202,10 +213,23 @@
                 liveBtn.setAttribute('aria-label', atLive ? 'Đang xem trực tiếp' : 'Nhảy về trực tiếp');
             }
             if (liveText) {
-                liveText.textContent = atLive ? 'TRỰC TIẾP' : `VỀ TRỰC TIẾP`;
+                liveText.textContent = atLive ? 'TRỰC TIẾP' : 'VỀ TRỰC TIẾP';
             }
             if (progressPlayed) {
-                progressPlayed.style.width = atLive ? '100%' : `${Math.max(0, Math.min(100, edge ? (video.currentTime / edge) * 100 : 100))}%`;
+                if (atLive || windowSpan <= 0) {
+                    progressPlayed.style.width = '100%';
+                } else {
+                    const ratio = Math.max(0, Math.min(1, (video.currentTime - start) / windowSpan));
+                    progressPlayed.style.width = `${ratio * 100}%`;
+                }
+            }
+            if (progressBuffer) {
+                progressBuffer.style.width = windowSpan > 0 ? '100%' : '0%';
+            }
+            if (progressWrap && windowSpan > 0) {
+                const pct = Math.max(0, Math.min(100, Math.round(((video.currentTime - start) / windowSpan) * 100)));
+                progressWrap.setAttribute('aria-valuenow', String(pct));
+                progressWrap.setAttribute('aria-valuetext', atLive ? 'Trực tiếp' : `-${formatTime(behind)}`);
             }
         };
 
@@ -291,11 +315,26 @@
             const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
 
             if (isLive()) {
+                const range = getSeekableRange();
                 if (progressHover) progressHover.style.width = `${ratio * 100}%`;
+                if (!range) {
+                    if (tooltipEl) {
+                        tooltipEl.hidden = false;
+                        tooltipEl.textContent = 'Trực tiếp';
+                        tooltipEl.style.left = `${Math.max(4, Math.min(96, ratio * 100))}%`;
+                    }
+                    return;
+                }
+                const targetTime = range.start + ratio * (range.end - range.start);
+                const behindSec = Math.max(0, range.end - targetTime);
                 if (tooltipEl) {
                     tooltipEl.hidden = false;
-                    tooltipEl.textContent = ratio > 0.94 ? 'Trực tiếp' : 'Xem trực tiếp';
+                    tooltipEl.textContent = behindSec <= 2 ? 'Trực tiếp' : `-${formatTime(behindSec)}`;
                     tooltipEl.style.left = `${Math.max(4, Math.min(96, ratio * 100))}%`;
+                }
+                if (!updateTooltipOnly) {
+                    video.currentTime = targetTime;
+                    updateLiveState();
                 }
                 return;
             }
@@ -363,7 +402,15 @@
         };
 
         const skipBy = (deltaSec) => {
-            if (isLive()) return;
+            if (isLive()) {
+                const range = getSeekableRange();
+                if (!range) return;
+                video.currentTime = Math.max(range.start, Math.min(range.end - 0.5, video.currentTime + deltaSec));
+                updateLiveState();
+                showFlash(deltaSec < 0 ? 'back' : 'forward');
+                revealControls(true);
+                return;
+            }
             const duration = Number.isFinite(video.duration) ? video.duration : Infinity;
             video.currentTime = Math.max(0, Math.min(duration, video.currentTime + deltaSec));
             updateProgress();
@@ -451,10 +498,6 @@
 
         // Progress bar interactions (click, drag scrub, hover preview, keyboard)
         progressWrap?.addEventListener('pointerdown', (event) => {
-            if (isLive()) {
-                jumpToLive();
-                return;
-            }
             isScrubbing = true;
             root.classList.add('is-scrubbing');
             progressWrap.setPointerCapture?.(event.pointerId);
@@ -479,7 +522,6 @@
             }
         });
         progressWrap?.addEventListener('keydown', (event) => {
-            if (isLive()) return;
             if (event.key === 'ArrowLeft') { event.preventDefault(); skipBy(-5); }
             if (event.key === 'ArrowRight') { event.preventDefault(); skipBy(5); }
         });
@@ -582,6 +624,7 @@
         video.addEventListener('playing', clearBuffering);
         video.addEventListener('canplay', clearBuffering);
         video.addEventListener('seeked', clearBuffering);
+        video.addEventListener('pause', clearBuffering);
         video.addEventListener('error', () => {
             // For live HLS, app.js handles reconnection status gracefully.
             if (isLiveDeclared) return;

@@ -41,7 +41,7 @@ class StreamController extends Controller
         $viewer = $request->user();
         $streamsQuery = Stream::query()
             ->publiclyDiscoverable()
-            ->with(['owner' => fn ($owner) => $owner->select('id', 'name')->withCount('subscribers')])
+            ->with(['owner' => fn ($owner) => $owner->select('id', 'name', 'avatar_path')->withCount('subscribers')])
             ->withCount(['comments as published_comments_count' => fn ($comments) => $comments->where('status', 'published')])
             ->when($viewer && ! $viewer->hasRole('admin'), fn ($query) => $query
                 ->whereDoesntHave('owner.blockedUsers', fn ($blockedUsers) => $blockedUsers->whereKey($viewer->id)))
@@ -115,7 +115,7 @@ class StreamController extends Controller
             ->max('id');
 
         $comments = $stream->comments()
-            ->with('user:id,name,role')
+            ->with('user:id,name,role,avatar_path')
             ->where('status', 'published')
             ->orderByDesc('id')
             ->limit(100)
@@ -125,7 +125,7 @@ class StreamController extends Controller
 
         $moderationQueue = $canInspectModeration
             ? $stream->comments()
-                ->with('user:id,name,role')
+                ->with('user:id,name,role,avatar_path')
                 ->whereIn('status', ['pending_review', 'hidden'])
                 ->orderBy('created_at')
                 ->limit(100)

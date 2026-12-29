@@ -3,15 +3,25 @@
 @section('title', 'Người dùng đã chặn · '.$streamer->name)
 
 @section('content')
-    <section class="blocked-users-page">
-        <div class="blocked-users-header-links">
-            <a class="back-link" href="{{ route('channels.show', $streamer) }}">← Quay lại kênh</a>
+    @include('channels.partials.header', [
+        'streamer' => $streamer,
+        'activeTab' => 'blocks',
+        'totalStreamsCount' => $totalStreamsCount,
+        'isLive' => $isLive,
+        'isOwner' => $isOwner,
+        'isSubscribed' => $isSubscribed,
+    ])
+
+    <section class="channel-blocks-panel">
+        <div class="channel-blocks-heading">
+            <div>
+                <h2>Người dùng đã chặn</h2>
+                <p class="muted">Người bị chặn không thể xem nội dung hoặc gửi bình luận trong kênh này cho tới khi hết hạn hoặc được bỏ chặn. Admin vẫn có quyền quản trị hệ thống.</p>
+            </div>
             @if ($isAdmin)
-                <a class="back-link" href="{{ route('admin.blocks.index') }}">Tất cả lượt chặn (Admin) →</a>
+                <a class="small-button" href="{{ route('admin.blocks.index') }}">Tất cả lượt chặn (Admin) →</a>
             @endif
         </div>
-        <h1>Người dùng đã chặn · {{ $streamer->name }}</h1>
-        <p class="muted">Người bị chặn không thể xem nội dung hoặc gửi bình luận trong kênh này cho tới khi hết hạn hoặc được bỏ chặn. Admin vẫn có quyền quản trị hệ thống.</p>
 
         <form class="block-user-form" id="block-user-form" method="POST" action="{{ route('channels.blocks.store', $streamer) }}">
             @csrf

@@ -29,11 +29,27 @@ class ChannelBlockController extends Controller
         'permanent' => 'Vĩnh viễn',
     ];
 
-    public function index(User $streamer): View
+    public function index(Request $request, User $streamer): View
     {
         $this->authorizeChannelOwnerOrAdmin($streamer);
-        $isAdmin = auth()->user()?->hasRole('admin') ?? false;
+        $viewer = $request->user();
+        $isAdmin = $viewer?->hasRole('admin') ?? false;
+        $isOwner = $viewer?->id === $streamer->id;
+        $canSeeRestricted = $isAdmin || $isOwner;
         $now = now();
+
+        $streamer->loadCount('subscribers');
+        $isLive = $streamer->streams()
+            ->actuallyLive()
+            ->when(! $canSeeRestricted, fn ($query) => $query->where('visibility', 'public'))
+            ->exists();
+        $totalStreamsCount = Stream::query()
+            ->where('owner_id', $streamer->id)
+            ->when(! $canSeeRestricted, fn ($query) => $query->publiclyDiscoverable())
+            ->count();
+        $isSubscribed = $viewer
+            ? $viewer->subscriptions()->whereKey($streamer->id)->exists()
+            : false;
 
         $blockedUsers = DB::table('channel_blocks')
             ->join('users as blocked_user', 'channel_blocks.blocked_user_id', '=', 'blocked_user.id')
@@ -62,7 +78,16 @@ class ChannelBlockController extends Controller
 
         $durationOptions = self::DURATION_LABELS;
 
-        return view('channels.blocked-users', compact('streamer', 'blockedUsers', 'isAdmin', 'durationOptions'));
+        return view('channels.blocked-users', compact(
+            'streamer',
+            'blockedUsers',
+            'isAdmin',
+            'isOwner',
+            'isLive',
+            'totalStreamsCount',
+            'isSubscribed',
+            'durationOptions',
+        ));
     }
 
     public function store(Request $request, User $streamer, ChatPushService $chatPush): JsonResponse|RedirectResponse

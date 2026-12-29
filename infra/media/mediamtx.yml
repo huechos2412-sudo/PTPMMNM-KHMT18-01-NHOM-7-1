@@ -22,7 +22,8 @@ hls: yes
 hlsAddress: :8888
 hlsEncryption: no
 hlsVariant: mpegts
-hlsSegmentCount: 7
+# ~5 minutes DVR rewind window at 1s segments (~94 MB RAM per active 2.5 Mbps stream).
+hlsSegmentCount: 300
 hlsSegmentDuration: 1s
 hlsAlwaysRemux: yes
 hlsAllowOrigins:

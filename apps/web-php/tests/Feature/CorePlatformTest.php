@@ -15,10 +15,12 @@ use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\DemoCommentSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class CorePlatformTest extends TestCase
@@ -3042,11 +3044,12 @@ class CorePlatformTest extends TestCase
             ->assertSee('Viewer Recorded VOD')
             ->assertDontSee('Viewer Live Session');
 
-        // Watch page links clearly to the owner's channel.
+        // Watch page links cleanly to the owner's channel via avatar and name (without redundant "Xem kênh" button).
         $this->actingAs($otherViewer)
             ->get(route('streams.show', $live))
             ->assertOk()
-            ->assertSee('Xem kênh')
+            ->assertDontSee('Xem kênh')
+            ->assertSee('aria-label="Kênh '.$viewerOwner->name.'"', false)
             ->assertSee('href="'.route('channels.show', $viewerOwner).'"', false);
 
         // Admin user channel is also accessible (not 404).
@@ -3685,6 +3688,10 @@ class CorePlatformTest extends TestCase
             ->assertOk()
             ->assertDontSee('Owner-only hidden content')
             ->assertDontSee('Owner-only deleted content');
+        $this->get(route('streams.index'))
+            ->assertOk()
+            ->assertDontSee('Owner-only hidden content')
+            ->assertDontSee('Owner-only deleted content');
         $this->get(route('streams.show', $hidden))->assertNotFound();
         $this->get(route('streams.show', $deleted))->assertNotFound();
 
@@ -3692,13 +3699,84 @@ class CorePlatformTest extends TestCase
             ->get(route('channels.show', $owner))
             ->assertOk()
             ->assertSee('Owner-only hidden content')
-            ->assertSee('Owner-only deleted content')
-            ->assertSee('ĐÃ XÓA');
+            ->assertSee('ĐÃ ẨN')
+            ->assertSee('Hiện lại')
+            ->assertDontSee('Owner-only deleted content')
+            ->assertDontSee('ĐÃ XÓA');
         $this->actingAs($admin)
             ->get(route('channels.show', $owner))
             ->assertOk()
             ->assertSee('Owner-only hidden content')
-            ->assertSee('Owner-only deleted content');
+            ->assertSee('ĐÃ ẨN')
+            ->assertSee('Hiện lại')
+            ->assertDontSee('Owner-only deleted content')
+            ->assertDontSee('ĐÃ XÓA');
+    }
+
+    public function test_non_streamer_owner_can_hide_restore_and_delete_own_stream_but_not_others(): void
+    {
+        foreach (['viewer', 'moderator'] as $ownerRole) {
+            $owner = User::factory()->create(['role' => $ownerRole]);
+            $otherUser = User::factory()->create(['role' => 'viewer']);
+            $otherStreamer = User::factory()->create(['role' => 'streamer']);
+            $ownStream = $this->stream($owner);
+            $ownStream->update(['title' => "Owned by {$ownerRole}"]);
+            $foreignStream = $this->stream($otherStreamer);
+
+            // Owner sees Hide/Delete controls on their channel page.
+            $this->actingAs($owner)
+                ->get(route('channels.show', $owner))
+                ->assertOk()
+                ->assertSee("Owned by {$ownerRole}")
+                ->assertSee(route('streams.hide', $ownStream), false)
+                ->assertSee(route('streams.destroy', $ownStream), false);
+
+            // Hide own stream -> hidden from others & public discovery, visible to owner with badge + restore button.
+            $this->patch(route('streams.hide', $ownStream))->assertRedirect();
+            $this->assertDatabaseHas('streams', ['id' => $ownStream->id, 'visibility' => 'hidden']);
+            $this->actingAs($owner)
+                ->get(route('channels.show', $owner))
+                ->assertOk()
+                ->assertSee("Owned by {$ownerRole}")
+                ->assertSee('ĐÃ ẨN')
+                ->assertSee('Hiện lại');
+            $this->actingAs($otherUser)
+                ->get(route('channels.show', $owner))
+                ->assertOk()
+                ->assertDontSee("Owned by {$ownerRole}");
+            $this->get(route('streams.show', $ownStream))->assertNotFound();
+
+            // Other users cannot hide, restore, or delete someone else's stream.
+            $this->patch(route('streams.publish', $ownStream))->assertForbidden();
+            $this->delete(route('streams.destroy', $ownStream))->assertForbidden();
+            $this->actingAs($owner)->patch(route('streams.hide', $foreignStream))->assertForbidden();
+            $this->actingAs($owner)->delete(route('streams.destroy', $foreignStream))->assertForbidden();
+
+            // Owner restores own stream -> visible publicly again.
+            $this->actingAs($owner)->patch(route('streams.publish', $ownStream))->assertRedirect();
+            $this->assertDatabaseHas('streams', ['id' => $ownStream->id, 'visibility' => 'public']);
+            $this->actingAs($otherUser)
+                ->get(route('streams.index'))
+                ->assertOk()
+                ->assertSee("Owned by {$ownerRole}");
+
+            // Owner deletes own live stream -> ends stream, soft-deletes, removes from owner channel & public pages.
+            $this->actingAs($owner)
+                ->delete(route('streams.destroy', $ownStream))
+                ->assertRedirect(route('channels.show', $owner));
+            $fresh = Stream::withTrashed()->findOrFail($ownStream->id);
+            $this->assertNotNull($fresh->deleted_at);
+            $this->assertFalse($fresh->is_live);
+            $this->assertSame('ended', $fresh->status);
+            $this->actingAs($owner)
+                ->get(route('channels.show', $owner))
+                ->assertOk()
+                ->assertDontSee("Owned by {$ownerRole}");
+            $this->actingAs($otherUser)
+                ->get(route('streams.index'))
+                ->assertOk()
+                ->assertDontSee("Owned by {$ownerRole}");
+        }
     }
 
     private function moderationUrl(Comment $comment, string $action): string
@@ -3859,5 +3937,198 @@ class CorePlatformTest extends TestCase
             'blocked_user_id' => $viewer2->id,
             'expires_at' => null,
         ]);
+    }
+
+    public function test_watch_page_hides_sidebar_and_channel_removes_management_banner(): void
+    {
+        $owner = User::factory()->create(['role' => 'streamer']);
+        $stream = $this->stream($owner);
+
+        $this->actingAs($owner)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('class="is-watch-page"', false)
+            ->assertSee(route('profile.edit'), false)
+            ->assertSee('Cài đặt');
+
+        $this->actingAs($owner)
+            ->get(route('channels.show', $owner))
+            ->assertOk()
+            ->assertDontSee('Quản lý nội dung của kênh.');
+    }
+
+    public function test_user_can_upload_replace_and_remove_avatar_and_banner_safely(): void
+    {
+        Storage::fake('public');
+        $user = User::factory()->create(['role' => 'streamer', 'name' => 'Media Streamer']);
+        $stream = $this->stream($user);
+
+        // Reject non-image uploads with 422.
+        $this->actingAs($user)
+            ->put(route('profile.update'), [
+                'avatar' => UploadedFile::fake()->create('script.txt', 10, 'text/plain'),
+            ])
+            ->assertSessionHasErrors('avatar');
+
+        $tinyPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+
+        // Upload valid avatar and banner (use real 1x1 PNG bytes so test works without GD extension).
+        $this->actingAs($user)
+            ->put(route('profile.update'), [
+                'avatar' => UploadedFile::fake()->createWithContent('avatar-1.png', $tinyPng),
+                'banner' => UploadedFile::fake()->createWithContent('banner-1.png', $tinyPng),
+            ])
+            ->assertRedirect(route('channels.show', $user))
+            ->assertSessionHas('status', 'Đã cập nhật hồ sơ kênh.');
+
+        $user->refresh();
+        $firstAvatar = $user->avatar_path;
+        $firstBanner = $user->banner_path;
+        $this->assertNotNull($firstAvatar);
+        $this->assertNotNull($firstBanner);
+        Storage::disk('public')->assertExists($firstAvatar);
+        Storage::disk('public')->assertExists($firstBanner);
+
+        // Rendered on header, channel page, and watch page.
+        $this->actingAs($user)
+            ->get(route('channels.show', $user))
+            ->assertOk()
+            ->assertSee($user->avatarUrl(), false)
+            ->assertSee($user->bannerUrl(), false);
+        $this->actingAs($user)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee($user->avatarUrl(), false);
+
+        // Replacing removes old files.
+        $this->actingAs($user)
+            ->put(route('profile.update'), [
+                'avatar' => UploadedFile::fake()->createWithContent('avatar-2.png', $tinyPng),
+                'banner' => UploadedFile::fake()->createWithContent('banner-2.png', $tinyPng),
+            ])
+            ->assertRedirect(route('channels.show', $user))
+            ->assertSessionHas('status', 'Đã cập nhật hồ sơ kênh.');
+
+        $user->refresh();
+        Storage::disk('public')->assertMissing($firstAvatar);
+        Storage::disk('public')->assertMissing($firstBanner);
+        Storage::disk('public')->assertExists($user->avatar_path);
+        Storage::disk('public')->assertExists($user->banner_path);
+
+        // Removing clears DB columns and deletes files.
+        $secondAvatar = $user->avatar_path;
+        $secondBanner = $user->banner_path;
+        $this->actingAs($user)
+            ->put(route('profile.update'), [
+                'remove_avatar' => '1',
+                'remove_banner' => '1',
+            ])
+            ->assertRedirect(route('channels.show', $user))
+            ->assertSessionHas('status', 'Đã cập nhật hồ sơ kênh.');
+
+        $user->refresh();
+        $this->assertNull($user->avatar_path);
+        $this->assertNull($user->banner_path);
+        Storage::disk('public')->assertMissing($secondAvatar);
+        Storage::disk('public')->assertMissing($secondBanner);
+    }
+
+    public function test_profile_bio_and_channel_blocklist_layout_match_channel_header(): void
+    {
+        $streamer = User::factory()->create(['role' => 'streamer', 'name' => 'Bio Streamer']);
+
+        // Default About tab falls back when bio is null.
+        $this->actingAs($streamer)
+            ->get(route('channels.show', ['streamer' => $streamer, 'tab' => 'about']))
+            ->assertOk()
+            ->assertSee('Kênh LiveGuard của Bio Streamer.');
+
+        // Profile settings uses channel header preview layout and saves bio.
+        $this->actingAs($streamer)
+            ->get(route('profile.edit'))
+            ->assertOk()
+            ->assertSee('profile-channel-preview', false)
+            ->assertSee('channel-banner', false)
+            ->assertSee('channel-profile', false);
+
+        $this->actingAs($streamer)
+            ->put(route('profile.update'), [
+                'bio' => "Lịch phát sóng: 20h mỗi tối\nChơi game và giao lưu.",
+            ])
+            ->assertRedirect(route('channels.show', $streamer))
+            ->assertSessionHas('status', 'Đã cập nhật hồ sơ kênh.');
+
+        $this->assertSame("Lịch phát sóng: 20h mỗi tối\nChơi game và giao lưu.", $streamer->fresh()->bio);
+
+        $this->actingAs($streamer)
+            ->get(route('channels.show', ['streamer' => $streamer, 'tab' => 'about']))
+            ->assertOk()
+            ->assertSee('Lịch phát sóng: 20h mỗi tối')
+            ->assertDontSee('Kênh LiveGuard của Bio Streamer.');
+
+        // Clearing bio restores default About text.
+        $this->actingAs($streamer)
+            ->put(route('profile.update'), ['bio' => '   '])
+            ->assertRedirect(route('channels.show', $streamer))
+            ->assertSessionHas('status', 'Đã cập nhật hồ sơ kênh.');
+        $this->assertNull($streamer->fresh()->bio);
+
+        // Channel blocked-users page shares channel header and marks "Người dùng bị chặn" tab active.
+        $this->actingAs($streamer)
+            ->get(route('channels.blocks.index', $streamer))
+            ->assertOk()
+            ->assertSee('channel-banner', false)
+            ->assertSee('channel-tabs', false)
+            ->assertSee('class="active">Người dùng bị chặn</a>', false);
+    }
+
+    public function test_profile_settings_tabs_and_password_change_flow(): void
+    {
+        $user = User::factory()->create([
+            'role' => 'streamer',
+            'password' => 'OldSecurePass123!',
+        ]);
+
+        // Profile tab renders both tabs with profile active by default.
+        $this->actingAs($user)
+            ->get(route('profile.edit'))
+            ->assertOk()
+            ->assertSee('settings-tabs', false)
+            ->assertSee('Hồ sơ &amp; Ảnh nền', false)
+            ->assertSee('Bảo mật', false)
+            ->assertSee(route('profile.edit', ['tab' => 'security']), false);
+
+        // Security tab renders password change form.
+        $this->actingAs($user)
+            ->get(route('profile.edit', ['tab' => 'security']))
+            ->assertOk()
+            ->assertSee('Đổi mật khẩu')
+            ->assertSee(route('profile.password.update'), false);
+
+        // Wrong current password is rejected and redirects back to security tab.
+        $this->actingAs($user)
+            ->put(route('profile.password.update'), [
+                'current_password' => 'WrongPassword123!',
+                'password' => 'NewSecurePass123!',
+                'password_confirmation' => 'NewSecurePass123!',
+            ])
+            ->assertRedirect(route('profile.edit', ['tab' => 'security']))
+            ->assertSessionHasErrors('current_password');
+
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('OldSecurePass123!', $user->fresh()->password));
+
+        // Valid current password updates password and flashes success on security tab.
+        $this->actingAs($user)
+            ->put(route('profile.password.update'), [
+                'current_password' => 'OldSecurePass123!',
+                'password' => 'NewSecurePass123!',
+                'password_confirmation' => 'NewSecurePass123!',
+            ])
+            ->assertRedirect(route('profile.edit', ['tab' => 'security']))
+            ->assertSessionHas('status', 'Đã cập nhật mật khẩu tài khoản.');
+
+        $freshUser = $user->fresh();
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NewSecurePass123!', $freshUser->password));
+        $this->assertFalse(\Illuminate\Support\Facades\Hash::check('OldSecurePass123!', $freshUser->password));
     }
 }

@@ -165,15 +165,68 @@ function attachHlsPlayer(player) {
     let networkRecoveryAttempts = 0;
     let mediaRecoveryAttempts = 0;
     let nativeListenersBound = false;
-    let nativeHasTried = false;
+    let liveUiListenersBound = false;
     let lastNativeUrl = source;
+    let lastObservedTime = -1;
+    let isRecovering = false;
     let isDisposed = false;
-    let initPlaybackImpl = null;
+    let sessionId = 0;
+    let autoplayMutedFallback = false;
 
     const setStatus = (message, visible = true) => {
         if (!status) return;
         status.hidden = !visible;
+        status.classList.toggle('is-connecting', visible);
         if (visible && message) status.textContent = message;
+    };
+
+    const markPlaybackHealthy = () => {
+        retryAttempt = 0;
+        networkRecoveryAttempts = 0;
+        mediaRecoveryAttempts = 0;
+        isRecovering = false;
+        setStatus('', false);
+    };
+
+    const ensurePoster = () => {
+        if (fallbackUrl && !player.getAttribute('poster')) {
+            player.setAttribute('poster', fallbackUrl);
+        }
+    };
+
+    const clearRetryTimer = () => {
+        if (retryTimer !== null) {
+            window.clearTimeout(retryTimer);
+            retryTimer = null;
+        }
+    };
+
+    const abortProbe = () => {
+        if (probeController) {
+            probeController.abort();
+            probeController = null;
+        }
+        isProbing = false;
+    };
+
+    const destroyHls = () => {
+        if (!hlsInstance) return;
+        const current = hlsInstance;
+        hlsInstance = null;
+        try {
+            current.destroy();
+        } catch {
+            // Keep player teardown isolated from chat/moderation scripts.
+        }
+    };
+
+    const resetSession = () => {
+        sessionId += 1;
+        lastObservedTime = -1;
+        clearRetryTimer();
+        abortProbe();
+        destroyHls();
+        return sessionId;
     };
 
     const setUnmuteVisible = (visible) => {
@@ -244,46 +297,6 @@ function attachHlsPlayer(player) {
         }
     };
 
-    const ensurePoster = () => {
-        if (fallbackUrl && !player.getAttribute('poster')) {
-            player.setAttribute('poster', fallbackUrl);
-        }
-    };
-
-    const clearRetryTimer = () => {
-        if (retryTimer !== null) {
-            window.clearTimeout(retryTimer);
-            retryTimer = null;
-        }
-    };
-
-    const abortProbe = () => {
-        if (probeController) {
-            probeController.abort();
-            probeController = null;
-        }
-        isProbing = false;
-    };
-
-    const destroyHls = () => {
-        if (!hlsInstance) return;
-        const current = hlsInstance;
-        hlsInstance = null;
-        try {
-            current.destroy();
-        } catch {
-            // Keep player teardown isolated from chat/moderation scripts.
-        }
-    };
-
-    const resetSession = () => {
-        sessionId += 1;
-        clearRetryTimer();
-        abortProbe();
-        destroyHls();
-        return sessionId;
-    };
-
     const attemptPlay = (forceMuted = false) => {
         if (forceMuted || isPreview) {
             player.muted = true;
@@ -332,17 +345,6 @@ function attachHlsPlayer(player) {
             });
     };
 
-    const scheduleRetry = (retryFn) => {
-        clearRetryTimer();
-        if (isDisposed || !isLive || !source) return;
-        const delay = RETRY_DELAYS_MS[Math.min(retryAttempt, RETRY_DELAYS_MS.length - 1)];
-        retryAttempt += 1;
-        retryTimer = window.setTimeout(() => {
-            retryTimer = null;
-            if (!isDisposed) retryFn();
-        }, delay);
-    };
-
     const waitMessage = (errorInfo) => {
         if (errorInfo?.isNotFound) {
             return isPreview
@@ -372,75 +374,150 @@ function attachHlsPlayer(player) {
         }, delay);
     };
 
+    const jumpToLiveEdge = () => {
+        if (isDisposed || !isLive || !source) return;
+
+        if (!hlsInstance && !(player.canPlayType('application/vnd.apple.mpegurl') !== '' && player.currentSrc)) {
+            const currentSession = resetSession();
+            retryAttempt = 0;
+            probeAndConnect(currentSession);
+            return;
+        }
+
+        if (hlsInstance) {
+            try {
+                hlsInstance.startLoad();
+            } catch {
+                // Continue seeking to best available live edge.
+            }
+        }
+
+        const edge = getLiveEdgePosition();
+        if (edge !== null) {
+            try {
+                player.currentTime = edge;
+            } catch {
+                // Some browsers briefly throw before metadata is ready.
+            }
+        }
+
+        attemptPlay(autoplayMutedFallback || player.muted);
+        updateLiveEdgeState();
+    };
+
+    const bindLiveUiListeners = () => {
+        if (liveUiListenersBound) return;
+        liveUiListenersBound = true;
+
+        player.addEventListener('playing', () => {
+            markPlaybackHealthy();
+            updateLiveEdgeState();
+        });
+        player.addEventListener('canplay', () => {
+            if (!isRecovering) {
+                setStatus('', false);
+            }
+        });
+        player.addEventListener('timeupdate', () => {
+            if (player.currentTime > lastObservedTime) {
+                lastObservedTime = player.currentTime;
+                if (!player.paused) {
+                    markPlaybackHealthy();
+                }
+            }
+            updateLiveEdgeState();
+        });
+
+        if (isPreview) return;
+
+        ['pause', 'seeking', 'seeked'].forEach((eventName) => {
+            player.addEventListener(eventName, updateLiveEdgeState);
+        });
+        ['volumechange', 'playing', 'pause'].forEach((eventName) => {
+            player.addEventListener(eventName, syncUnmuteVisibility);
+        });
+
+        liveEdgeButton?.addEventListener('click', jumpToLiveEdge);
+
+        unmuteButton?.addEventListener('click', () => {
+            player.muted = false;
+            if (player.volume === 0) {
+                player.volume = 1;
+            }
+            const playPromise = player.play();
+            if (playPromise && typeof playPromise.then === 'function') {
+                playPromise
+                    .then(() => {
+                        // Only hide the Unmute button when actually unmuted and playing.
+                        if (!player.muted && !player.paused && player.volume > 0) {
+                            autoplayMutedFallback = false;
+                            setUnmuteVisible(false);
+                        }
+                    })
+                    .catch((err) => {
+                        console.warn('[LiveGuard HLS] Failed to play after unmute; keeping button visible', err?.message || err);
+                        setUnmuteVisible(true);
+                    });
+            } else if (!player.muted && !player.paused && player.volume > 0) {
+                autoplayMutedFallback = false;
+                setUnmuteVisible(false);
+            }
+        });
+    };
+
     const loadNative = (currentSession) => {
         if (isDisposed || currentSession !== sessionId || !source) return;
         const targetUrl = withCacheBuster(source);
         lastNativeUrl = targetUrl;
-        setStatus(isPreview ? 'Đang kết nối preview HLS…' : 'Đang kết nối luồng HLS…');
+        isRecovering = true;
+        setStatus(isPreview ? 'Đang kết nối preview HLS…' : 'Đang kết nối luồng HLS…', true);
         player.src = targetUrl;
         player.load();
         attemptPlay(isPreview);
     };
 
-    const bindNativeFallback = () => {
-        initPlaybackImpl = () => loadNative(nativeHasTried);
-        if (!nativeListenersBound) {
-            nativeListenersBound = true;
-            player.addEventListener('loadeddata', () => {
-                retryAttempt = 0;
-                networkRecoveryAttempts = 0;
-                mediaRecoveryAttempts = 0;
-                setStatus('', false);
-                if (isPreview) attemptPlay(true);
+    const bindNativeListeners = () => {
+        if (nativeListenersBound) return;
+        nativeListenersBound = true;
+        player.addEventListener('loadeddata', () => {
+            markPlaybackHealthy();
+            attemptPlay(isPreview);
+            updateLiveEdgeState();
+        });
+        player.addEventListener('error', () => {
+            if (isDisposed || !isLive || !source) return;
+            const errCode = player.error?.code ?? null;
+            console.warn('[LiveGuard HLS] Native HLS error', {
+                url: lastNativeUrl,
+                errorCode: errCode,
+                errorMessage: player.error?.message ?? null,
             });
-            player.addEventListener('error', () => {
-                const errCode = player.error?.code ?? null;
-                console.warn('[LiveGuard HLS] Native HLS error', {
-                    url: lastNativeUrl,
-                    errorCode: errCode,
-                    errorMessage: player.error?.message ?? null,
-                });
-                ensurePoster();
-                setStatus(waitMessage({
-                    message: errCode
-                        ? `Không thể phát luồng HLS (native, code ${errCode})`
-                        : 'Không thể phát luồng HLS (native)',
-                }));
-                scheduleRetry(() => loadNative(true));
-            });
-        }
-        loadNative(false);
-    };
-
-    const restartWithUrl = (nextUrl) => {
-        source = (nextUrl || '').trim();
-        player.dataset.hlsUrl = source;
-        isLive = isPreview || player.dataset.streamLive === '1';
-        retryAttempt = 0;
-        networkRecoveryAttempts = 0;
-        mediaRecoveryAttempts = 0;
-        nativeHasTried = false;
-        clearRetryTimer();
-        destroyHls();
-        if (!source) {
             ensurePoster();
-            setStatus(isPreview ? 'Đang chuẩn bị — Chưa phát trực tiếp' : 'Chưa có nguồn phát HLS.');
-            return;
-        }
-        if (initPlaybackImpl) initPlaybackImpl();
+            isRecovering = true;
+            const currentSession = resetSession();
+            setStatus(waitMessage({
+                isNotFound: false,
+                message: errCode
+                    ? `Không thể phát luồng HLS (native, code ${errCode})`
+                    : 'Không thể phát luồng HLS (native)',
+            }), true);
+            scheduleProbe(currentSession);
+        });
     };
 
     const startHlsInstance = (Hls, currentSession) => {
         if (isDisposed || currentSession !== sessionId || !source) return;
         destroyHls();
-        setStatus(isPreview ? 'Đang kết nối preview từ OBS…' : 'Đang kết nối luồng HLS…');
+        isRecovering = true;
+        setStatus(isPreview ? 'Đang kết nối preview từ OBS…' : 'Đang kết nối luồng HLS…', true);
 
         const hls = new Hls({
             lowLatencyMode: false,
             liveSyncDurationCount: 3,
-            liveMaxLatencyDurationCount: 6,
+            // Respect user rewinding inside the DVR/seekable window; never auto-snap back to live.
+            liveMaxLatencyDurationCount: Infinity,
             maxBufferLength: 30,
-            backBufferLength: 30,
+            backBufferLength: 90,
             manifestLoadingMaxRetry: 2,
             manifestLoadingRetryDelay: 1000,
             levelLoadingMaxRetry: 2,
@@ -450,20 +527,20 @@ function attachHlsPlayer(player) {
         });
         hlsInstance = hls;
 
-                        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                            retryAttempt = 0;
-                            networkRecoveryAttempts = 0;
-                            mediaRecoveryAttempts = 0;
-                            setStatus('', false);
-                            if (isPreview) attemptPlay(true);
-                        });
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (isDisposed || currentSession !== sessionId) return;
+            markPlaybackHealthy();
+            attemptPlay(isPreview);
+            updateLiveEdgeState();
+        });
 
-                        hls.on(Hls.Events.FRAG_BUFFERED, () => {
-                            retryAttempt = 0;
-                            networkRecoveryAttempts = 0;
-                            mediaRecoveryAttempts = 0;
-                            setStatus('', false);
-                        });
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+            if (isDisposed || currentSession !== sessionId) return;
+            if (!player.paused) {
+                markPlaybackHealthy();
+            }
+            updateLiveEdgeState();
+        });
 
         hls.on(Hls.Events.ERROR, (_event, data) => {
             if (isDisposed || currentSession !== sessionId) return;
@@ -488,7 +565,6 @@ function attachHlsPlayer(player) {
                 fatal: true,
             });
 
-            // 404 means the publisher is not active yet — skip startLoad() and probe cleanly.
             if (
                 isLive
                 && !info.isNotFound
@@ -496,7 +572,8 @@ function attachHlsPlayer(player) {
                 && networkRecoveryAttempts < MAX_RECOVERY_ATTEMPTS
             ) {
                 networkRecoveryAttempts += 1;
-                setStatus('Mạng chập chờn — đang tải lại luồng HLS…');
+                isRecovering = true;
+                setStatus('Mạng chập chờn — đang tải lại luồng HLS…', true);
                 try {
                     hls.startLoad();
                     return;
@@ -511,7 +588,8 @@ function attachHlsPlayer(player) {
                 && mediaRecoveryAttempts < MAX_RECOVERY_ATTEMPTS
             ) {
                 mediaRecoveryAttempts += 1;
-                setStatus('Đang khôi phục luồng phát…');
+                isRecovering = true;
+                setStatus('Đang khôi phục luồng phát…', true);
                 try {
                     hls.recoverMediaError();
                     return;
@@ -522,13 +600,14 @@ function attachHlsPlayer(player) {
 
             const nextSession = resetSession();
             ensurePoster();
+            isRecovering = true;
             if (isLive) {
                 networkRecoveryAttempts = 0;
                 mediaRecoveryAttempts = 0;
-                setStatus(waitMessage(info));
+                setStatus(waitMessage(info), true);
                 scheduleProbe(nextSession);
             } else {
-                setStatus(`Không thể phát luồng HLS (${info.tag}).`);
+                setStatus(`Không thể phát luồng HLS (${info.tag}).`, true);
             }
         });
 
@@ -539,7 +618,8 @@ function attachHlsPlayer(player) {
             console.error('[LiveGuard HLS] Attach failed', { url: source, err });
             const nextSession = resetSession();
             ensurePoster();
-            setStatus(waitMessage({ isNotFound: false, message: 'Không thể khởi tạo trình phát HLS' }));
+            isRecovering = true;
+            setStatus(waitMessage({ isNotFound: false, message: 'Không thể khởi tạo trình phát HLS' }), true);
             scheduleProbe(nextSession);
         }
     };
@@ -559,8 +639,121 @@ function attachHlsPlayer(player) {
             return;
         }
 
-                ensurePoster();
-                setStatus('Trình duyệt không hỗ trợ phát luồng HLS.');
+        ensurePoster();
+        setStatus('Trình duyệt không hỗ trợ phát luồng HLS.', true);
+    };
+
+    const probeAndConnect = async (currentSession) => {
+        if (isDisposed || currentSession !== sessionId || !isLive || !source) return;
+
+        abortProbe();
+        const controller = new AbortController();
+        probeController = controller;
+        isProbing = true;
+
+        const probeResult = await probeManifest(source, controller.signal);
+        if (probeController === controller) {
+            probeController = null;
+            isProbing = false;
+        }
+
+        if (isDisposed || currentSession !== sessionId || probeResult.aborted) return;
+
+        if (!probeResult.ready) {
+            ensurePoster();
+            isRecovering = true;
+            setStatus(waitMessage(probeResult), true);
+            scheduleProbe(currentSession);
+            return;
+        }
+
+        connectUsingEngine(currentSession);
+    };
+
+    const startFreshSession = () => {
+        const currentSession = resetSession();
+        retryAttempt = 0;
+        networkRecoveryAttempts = 0;
+        mediaRecoveryAttempts = 0;
+        isRecovering = true;
+
+        if (!source) {
+            ensurePoster();
+            setStatus(isPreview ? 'Đang chuẩn bị — Chưa phát trực tiếp' : 'Chưa có nguồn phát HLS.', true);
+            return;
+        }
+
+        if (!isPreview && !isLive) {
+            ensurePoster();
+            setStatus('Phiên live đã kết thúc (không có bản ghi xem lại)', true);
+            return;
+        }
+
+        setStatus(waitMessage({ isNotFound: true, message: 'Đang chờ tín hiệu OBS… (tự kết nối khi bạn bấm Start Streaming)' }), true);
+        probeAndConnect(currentSession);
+    };
+
+    const onVisibilityChange = () => {
+        if (
+            document.visibilityState === 'visible'
+            && !isDisposed
+            && isLive
+            && source
+            && hlsLibraryLoaded
+            && !hlsInstance
+            && !isProbing
+        ) {
+            const currentSession = resetSession();
+            retryAttempt = 0;
+            probeAndConnect(currentSession);
+        }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    player.addEventListener('liveguard:hls-source-change', (event) => {
+        source = (event.detail?.url || '').trim();
+        player.dataset.hlsUrl = source;
+        isLive = isPreview || player.dataset.streamLive === '1';
+        if (!hlsLibraryLoaded) return;
+        startFreshSession();
+    });
+
+    window.addEventListener('pagehide', () => {
+        isDisposed = true;
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        resetSession();
+    }, { once: true });
+
+    try {
+        ensurePoster();
+        bindLiveUiListeners();
+        if (isPreview) {
+            player.muted = true;
+            player.playsInline = true;
+        }
+
+        if (!source) {
+            setStatus(isPreview ? 'Đang chuẩn bị — Chưa phát trực tiếp' : 'Chưa có nguồn phát HLS.', true);
+            return;
+        }
+
+        if (!isPreview && !isLive) {
+            setStatus('Phiên live đã kết thúc (không có bản ghi xem lại)', true);
+            return;
+        }
+
+        // Always prefer hls.js (window.Hls or local Vite-bundled hls.js/light) over native HLS.
+        resolveHlsLibrary()
+            .then((Hls) => {
+                if (isDisposed) return;
+                hlsClass = Hls;
+                hlsLibraryLoaded = true;
+                console.info('[LiveGuard HLS] Using engine', {
+                    engine: Hls?.isSupported?.() ? 'hls.js' : 'native',
+                    url: source,
+                });
+                startFreshSession();
             })
             .catch((err) => {
                 if (isDisposed) return;
@@ -572,7 +765,7 @@ function attachHlsPlayer(player) {
     } catch (err) {
         console.error('[LiveGuard HLS] Unexpected player error', err);
         ensurePoster();
-        setStatus('Không thể khởi tạo trình phát HLS.');
+        setStatus('Không thể khởi tạo trình phát HLS.', true);
     }
 }
 

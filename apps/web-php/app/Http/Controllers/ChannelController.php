@@ -31,7 +31,6 @@ class ChannelController extends Controller
 
         $streamQuery = Stream::query()
             ->where('owner_id', $streamer->id)
-            ->when($canSeeRestricted, fn ($query) => $query->withTrashed())
             ->when(! $canSeeRestricted, fn ($query) => $query->publiclyDiscoverable());
 
         if ($tab === 'live') {

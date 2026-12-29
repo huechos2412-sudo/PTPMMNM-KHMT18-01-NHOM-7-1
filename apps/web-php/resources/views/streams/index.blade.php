@@ -109,8 +109,15 @@
                                 @endif
                             </p>
                             <a class="youtube-search-channel" href="{{ route('channels.show', $stream->owner) }}">
+                                @php $searchOwnerAvatar = $stream->owner->avatarUrl(); @endphp
                                 <span class="youtube-channel-avatar youtube-channel-avatar-sm" aria-hidden="true"
-                                    style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</span>
+                                    style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">
+                                    @if ($searchOwnerAvatar)
+                                        <img class="avatar-img" src="{{ $searchOwnerAvatar }}" alt="">
+                                    @else
+                                        {{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}
+                                    @endif
+                                </span>
                                 <span><strong>{{ $stream->owner->name }}</strong> · {{ number_format($subsCount) }} người đăng ký</span>
                             </a>
                             @if ($stream->description)
@@ -144,9 +151,16 @@
                             <span class="youtube-badge {{ $isLive ? 'live' : 'offline' }}">{{ $stream->statusBadgeText() }}</span>
                         </a>
                         <div class="youtube-card-meta">
+                            @php $cardOwnerAvatar = $stream->owner->avatarUrl(); @endphp
                             <a class="youtube-channel-avatar" href="{{ route('channels.show', $stream->owner) }}"
                                 aria-label="Xem kênh {{ $stream->owner->name }}"
-                                style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</a>
+                                style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">
+                                @if ($cardOwnerAvatar)
+                                    <img class="avatar-img" src="{{ $cardOwnerAvatar }}" alt="">
+                                @else
+                                    {{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}
+                                @endif
+                            </a>
                             <div class="youtube-card-copy">
                                 <a class="youtube-card-title" href="{{ route('streams.show', $stream) }}">{{ $stream->title }}</a>
                                 <a class="youtube-channel-name" href="{{ route('channels.show', $stream->owner) }}">

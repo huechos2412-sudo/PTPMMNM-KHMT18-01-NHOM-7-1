@@ -1,6 +1,7 @@
 @extends('layouts.app')
 
 @section('title', $stream->title.' · LiveGuard')
+@section('body_class', 'is-watch-page')
 
 @section('content')
     @php
@@ -259,11 +260,17 @@
                         @endif
                     </div>
                     <div class="channel-line">
+                        @php $ownerAvatarUrl = $stream->owner->avatarUrl(); @endphp
                         <a class="channel-avatar" href="{{ route('channels.show', $stream->owner) }}"
-                            aria-hidden="true"
-                            style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">{{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}</a>
+                            aria-label="Kênh {{ $stream->owner->name }}"
+                            style="background-color: {{ \App\Support\AvatarColor::for($stream->owner_id, $stream->owner->name) }}">
+                            @if ($ownerAvatarUrl)
+                                <img class="avatar-img" src="{{ $ownerAvatarUrl }}" alt="">
+                            @else
+                                {{ mb_strtoupper(mb_substr($stream->owner->name, 0, 1)) }}
+                            @endif
+                        </a>
                         <a class="channel-name-link" href="{{ route('channels.show', $stream->owner) }}"><strong>{{ $stream->owner->name }}</strong></a>
-                        <a class="quick-action" href="{{ route('channels.show', $stream->owner) }}">Xem kênh</a>
                         <span class="channel-subscriber-count">{{ number_format($stream->owner->subscribers_count) }} người đăng ký</span>
                         @if ($canSubscribe)
                             @if ($isSubscribed)
@@ -344,7 +351,12 @@
                                 @endif
                             @endcan
                             @can('delete', $stream)
-                                <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('Bạn có chắc muốn xóa nội dung này?')">
+                                @php
+                                    $deleteConfirmMessage = $stream->isActuallyLive()
+                                        ? 'Phiên livestream này đang phát trực tiếp. Xóa sẽ kết thúc và gỡ video khỏi kênh. Bạn có chắc muốn xóa?'
+                                        : 'Bạn có chắc muốn xóa video/livestream này khỏi kênh?';
+                                @endphp
+                                <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('{{ $deleteConfirmMessage }}')">
                                     @csrf
                                     @method('DELETE')
                                     <button class="danger-button" type="submit">Xóa nội dung</button>
@@ -511,7 +523,14 @@
                     <article class="comment {{ $comment->status === 'pending_review' ? 'pending-comment' : '' }}"
                         data-comment-id="{{ $comment->id }}" data-status="{{ $comment->status }}">
                         <div class="comment-head">
-                            <span class="comment-avatar" aria-hidden="true" style="background-color: {{ \App\Support\AvatarColor::for($comment->user_id, $commentAuthor) }}">{{ mb_strtoupper(mb_substr($commentAuthor, 0, 1)) }}</span>
+                            @php $commentAvatarUrl = $comment->user?->avatarUrl(); @endphp
+                            <span class="comment-avatar" aria-hidden="true" style="background-color: {{ \App\Support\AvatarColor::for($comment->user_id, $commentAuthor) }}">
+                                @if ($commentAvatarUrl)
+                                    <img class="avatar-img" src="{{ $commentAvatarUrl }}" alt="">
+                                @else
+                                    {{ mb_strtoupper(mb_substr($commentAuthor, 0, 1)) }}
+                                @endif
+                            </span>
                             @if ($authorCanBeBlocked)
                                 <button class="comment-author comment-author-button" type="button"
                                     data-open-comment-menu
@@ -574,7 +593,14 @@
                 <form id="comment-form" class="comment-form">
                     @csrf
                     <div class="comment-compose">
-                        <span class="comment-avatar compose-avatar" aria-hidden="true" style="background-color: {{ \App\Support\AvatarColor::for(auth()->id(), auth()->user()->name) }}">{{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}</span>
+                        @php $composeAvatarUrl = auth()->user()->avatarUrl(); @endphp
+                        <span class="comment-avatar compose-avatar" aria-hidden="true" style="background-color: {{ \App\Support\AvatarColor::for(auth()->id(), auth()->user()->name) }}">
+                            @if ($composeAvatarUrl)
+                                <img class="avatar-img" src="{{ $composeAvatarUrl }}" alt="">
+                            @else
+                                {{ mb_strtoupper(mb_substr(auth()->user()->name, 0, 1)) }}
+                            @endif
+                        </span>
                         <div class="comment-compose-fields">
                             <label class="sr-only" for="comment-body">Nội dung bình luận</label>
                             <div class="comment-input-row">
