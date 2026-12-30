@@ -15,16 +15,22 @@
     @stack('head')
 </head>
 <body data-theme="dark" class="@yield('body_class')">
-    <header class="yt-header">
+    @php
+        $isAuthPage = request()->routeIs('login', 'register');
+    @endphp
+    <header class="yt-header{{ $isAuthPage ? ' yt-header-minimal' : '' }}">
         <div class="yt-header-left">
-            <button class="icon-button sidebar-toggle" type="button" aria-label="Thu gọn hoặc mở rộng thanh bên" aria-expanded="true">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-            </button>
+            @unless ($isAuthPage)
+                <button class="icon-button sidebar-toggle" type="button" aria-label="Thu gọn hoặc mở rộng thanh bên" aria-expanded="true">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+                </button>
+            @endunless
             <a class="yt-brand" href="{{ route('streams.index') }}" aria-label="LiveGuard">
                 <span class="yt-brand-mark" aria-hidden="true"><span></span></span>
                 <span>LiveGuard</span>
             </a>
         </div>
+        @unless ($isAuthPage)
         @php
             $currentQuery = trim((string) request('q', ''));
             $currentStatus = request('status') ?: (request()->boolean('live') ? 'live' : 'all');
@@ -149,8 +155,10 @@
                 <a class="login-button" href="{{ route('login') }}">Đăng nhập</a>
             @endauth
         </div>
+        @endunless
     </header>
 
+    @unless ($isAuthPage)
     <div class="sidebar-backdrop" data-sidebar-backdrop hidden aria-hidden="true"></div>
     <aside class="yt-sidebar" id="yt-sidebar" aria-label="Điều hướng">
         <nav class="sidebar-nav">
@@ -244,6 +252,7 @@
             @endauth
         </nav>
     </aside>
+    @endunless
 
     <main class="yt-main">
         @if (session('status'))
