@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class StreamController extends Controller
@@ -419,6 +420,7 @@ class StreamController extends Controller
             'moderation_profile' => ['sometimes', 'in:friendly,balanced,strict'],
             'audience_rating' => ['sometimes', 'in:all,teen,18+'],
             'link_policy' => ['sometimes', 'in:allow,review,block'],
+            'subscriber_only_chat' => ['sometimes', 'boolean'],
         ]);
 
         $mediaType = $validated['media_type'] ?? $stream?->media_type ?? 'video';
@@ -452,6 +454,9 @@ class StreamController extends Controller
             'moderation_profile' => $validated['moderation_profile'] ?? $stream?->moderation_profile ?? 'balanced',
             'audience_rating' => $validated['audience_rating'] ?? $stream?->audience_rating ?? 'all',
             'link_policy' => $validated['link_policy'] ?? $stream?->link_policy ?? 'allow',
+            'subscriber_only_chat' => $request->has('subscriber_only_chat')
+                ? $request->boolean('subscriber_only_chat')
+                : (bool) ($stream?->subscriber_only_chat ?? false),
         ];
     }
 }

@@ -53,10 +53,10 @@
         $ytPlayerJsVersion = file_exists($ytPlayerJsPath) ? filemtime($ytPlayerJsPath) : null;
         $viewer = auth()->user();
         $canBlockUsers = $viewer?->can('manageBlocks', $stream->owner) ?? false;
-        $showSubscriberNotice = ! $viewer
-            || (! $viewer->hasRole('admin')
-                && $viewer->id !== $stream->owner_id
-                && ! $isSubscribed);
+        $isSubscriberOnlyChat = (bool) $stream->subscriber_only_chat;
+        $canCommentBySubscription = ! $isSubscriberOnlyChat
+            || ($viewer && ($viewer->hasRole('admin') || $viewer->id === $stream->owner_id || $isSubscribed));
+        $showSubscriberNotice = $isSubscriberOnlyChat;
     @endphp
 
     <a class="back-link" href="{{ route('streams.index') }}">
@@ -318,51 +318,22 @@
                 </div>
                 @auth
                     @canany(['update', 'end'], $stream)
-                        <div class="watch-actions">
-                            @can('update', $stream)
-                            <a class="button button-quiet" href="{{ route('streams.edit', $stream) }}">Cài đặt phòng</a>
-                            @endcan
-                            @can('end', $stream)
-                                @if ($isLiveNow)
-                                    <form method="POST" action="{{ route('streams.end', $stream) }}" data-confirm-end-stream>
-                                        @csrf
-                                        @method('PATCH')
-                                        <button class="danger-button end-stream-button" type="submit">Kết thúc livestream</button>
-                                    </form>
-                                @endif
-                            @endcan
-                        </div>
-                    @endcanany
-                    @canany(['hide', 'delete'], $stream)
-                        <div class="watch-actions content-actions">
-                            @can('hide', $stream)
-                                @if ($stream->visibility === 'hidden')
-                                    <form method="POST" action="{{ route('streams.publish', $stream) }}">
-                                        @csrf
-                                        @method('PATCH')
-                                        <button class="small-button" type="submit">Hiện nội dung</button>
-                                    </form>
-                                @else
-                                    <form method="POST" action="{{ route('streams.hide', $stream) }}">
-                                        @csrf
-                                        @method('PATCH')
-                                        <button class="small-button" type="submit">Ẩn nội dung</button>
-                                    </form>
-                                @endif
-                            @endcan
-                            @can('delete', $stream)
-                                @php
-                                    $deleteConfirmMessage = $stream->isActuallyLive()
-                                        ? 'Phiên livestream này đang phát trực tiếp. Xóa sẽ kết thúc và gỡ video khỏi kênh. Bạn có chắc muốn xóa?'
-                                        : 'Bạn có chắc muốn xóa video/livestream này khỏi kênh?';
-                                @endphp
-                                <form method="POST" action="{{ route('streams.destroy', $stream) }}" onsubmit="return confirm('{{ $deleteConfirmMessage }}')">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button class="danger-button" type="submit">Xóa nội dung</button>
-                                </form>
-                            @endcan
-                        </div>
+                        @if (auth()->user()?->can('update', $stream) || (auth()->user()?->can('end', $stream) && $isLiveNow))
+                            <div class="watch-actions">
+                                @can('update', $stream)
+                                    <a class="watch-action-btn is-secondary" href="{{ route('streams.edit', $stream) }}">Cài đặt phòng</a>
+                                @endcan
+                                @can('end', $stream)
+                                    @if ($isLiveNow)
+                                        <form method="POST" action="{{ route('streams.end', $stream) }}" data-confirm-end-stream>
+                                            @csrf
+                                            @method('PATCH')
+                                            <button class="watch-action-btn is-end end-stream-button" type="submit">Kết thúc livestream</button>
+                                        </form>
+                                    @endif
+                                @endcan
+                            </div>
+                        @endif
                     @endcanany
                 @endauth
             </section>
@@ -401,8 +372,8 @@
             </nav>
 
             <section class="watch-tab-panel overview-card" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" data-panel="overview">
-                <p>{{ $stream->description ?: 'Chào mừng bạn đến với buổi livestream.' }}</p>
-                <p>Nguồn phát: {{ $sourceTypeLabel }} · Bình luận tự cập nhật gần như tức thì.</p>
+                <p class="overview-description">{{ $stream->description ?: 'Chào mừng bạn đến với buổi livestream.' }}</p>
+                <p class="overview-source-meta">Nguồn phát: {{ $sourceTypeLabel }} · Bình luận tự cập nhật gần như tức thì.</p>
             </section>
 
             @if ($canInspectModeration)
@@ -554,7 +525,6 @@
                                 'context' => 'chat',
                             ])
                         </div>
-                        <p>{{ $comment->body }}</p>
                         <time datetime="{{ $comment->created_at->toIso8601String() }}">{{ $comment->created_at->format('H:i') }}</time>
                     </article>
                 @empty
@@ -571,6 +541,13 @@
                         <span class="subscriber-mode-icon" aria-hidden="true">ⓘ</span>
                         <div class="subscriber-mode-copy">
                             <strong>Chế độ chỉ dành cho người đăng ký kênh</strong>
+                            <span>
+                                @if ($canCommentBySubscription)
+                                    Bạn có thể gửi bình luận trong phòng này.
+                                @else
+                                    Hãy bấm Đăng ký kênh để tham gia bình luận.
+                                @endif
+                            </span>
                         </div>
                     </div>
                 @endif
@@ -604,11 +581,18 @@
                         <div class="comment-compose-fields">
                             <label class="sr-only" for="comment-body">Nội dung bình luận</label>
                             <div class="comment-input-row">
-                                <textarea id="comment-body" name="body" rows="2" maxlength="2000" placeholder="Viết bình luận..." required></textarea>
-                                <button class="comment-submit" type="submit">Gửi</button>
+                                <textarea id="comment-body" name="body" rows="2" maxlength="2000"
+                                    placeholder="{{ $canCommentBySubscription ? 'Viết bình luận...' : 'Chỉ người đăng ký kênh mới có thể bình luận...' }}"
+                                    @disabled(! $canCommentBySubscription)
+                                    required></textarea>
+                                <button class="comment-submit" type="submit" @disabled(! $canCommentBySubscription)>Gửi</button>
                             </div>
                             <div class="comment-form-footer">
-                                <span id="comment-feedback" class="muted" role="status"></span>
+                                <span id="comment-feedback" class="muted" role="status">
+                                    @unless ($canCommentBySubscription)
+                                        Đăng ký kênh để mở khóa khung bình luận.
+                                    @endunless
+                                </span>
                                 <span id="chat-poll-feedback" class="chat-poll-feedback" role="status" aria-live="polite" hidden></span>
                             </div>
                         </div>

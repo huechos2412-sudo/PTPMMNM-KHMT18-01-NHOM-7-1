@@ -27,7 +27,6 @@ class CommentPolicy
 
     public function delete(User $user, Comment $comment): bool
     {
-        return $user->hasRole('admin')
-            || ($user->hasRole('streamer') && $comment->stream?->owner_id === $user->id);
+        return $user->hasRole('admin') || $comment->stream?->owner_id === $user->id;
     }
 }

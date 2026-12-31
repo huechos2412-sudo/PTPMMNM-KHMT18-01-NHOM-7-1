@@ -13,6 +13,7 @@ use App\Services\CommentPreFilterService;
 use App\Support\StreamViewerTracker;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CommentController extends Controller
 {
@@ -31,6 +32,20 @@ class CommentController extends Controller
             ], 403);
         }
         abort_unless($stream->isVisibleTo($request->user()), 404);
+
+        $user = $request->user();
+        if ($stream->subscriber_only_chat && $user->id !== $stream->owner_id && ! $user->hasRole('admin')) {
+            $isSubscribed = DB::table('channel_subscriptions')
+                ->where('streamer_id', $stream->owner_id)
+                ->where('subscriber_id', $user->id)
+                ->exists();
+            if (! $isSubscribed) {
+                return response()->json([
+                    'message' => 'Chỉ người đăng ký kênh mới có thể bình luận trong phòng này.',
+                    'subscriber_only_chat' => true,
+                ], 403);
+            }
+        }
 
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:2000', 'regex:/\S/u'],
@@ -242,6 +257,20 @@ class CommentController extends Controller
             ], 403);
         }
         abort_unless($stream->isVisibleTo($request->user()), 404);
+
+        $user = $request->user();
+        if ($stream->subscriber_only_chat && $user->id !== $stream->owner_id && ! $user->hasRole('admin')) {
+            $isSubscribed = DB::table('channel_subscriptions')
+                ->where('streamer_id', $stream->owner_id)
+                ->where('subscriber_id', $user->id)
+                ->exists();
+            if (! $isSubscribed) {
+                return response()->json([
+                    'message' => 'Chỉ người đăng ký kênh mới có thể bình luận trong phòng này.',
+                    'subscriber_only_chat' => true,
+                ], 403);
+            }
+        }
 
         $validated = $request->validate([
             'after_id' => ['sometimes', 'integer', 'min:0'],

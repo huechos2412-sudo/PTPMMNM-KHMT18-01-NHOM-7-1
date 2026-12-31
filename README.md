@@ -87,49 +87,59 @@ php artisan storage:link
 
 > `php artisan storage:link` tạo symlink `public/storage -> storage/app/public` để hiển thị ảnh đại diện (avatar), ảnh nền (banner) và bản ghi hình.
 
-### Bước 3: Cấu hình & khởi tạo Database (PostgreSQL/Neon hoặc SQLite)
+### Bước 3: Cấu hình & khởi tạo Database Neon PostgreSQL
 
-Mở `apps/web-php/.env` và chọn **1 trong 2** cách sau:
+LiveGuard lưu toàn bộ dữ liệu ứng dụng (users, channels, streams, `bio`, avatar/banner metadata, comments, moderation logs, channel blocks, subscriptions) trên **Neon PostgreSQL** (nhánh **`dev-test-e2e`** khi phát triển/test; không dùng nhánh production và không commit `.env` hay connection string thật).
 
-- **Cách A — PostgreSQL / Neon (môi trường nhóm chuẩn):**
-  ```dotenv
-  APP_ENV=local
-  APP_DEBUG=true
-  APP_URL=http://127.0.0.1:8000
-  DB_CONNECTION=pgsql
-  DB_SSLMODE=require
-  DB_URL=
-  AI_SERVICE_URL=http://127.0.0.1:8001
-  AI_SERVICE_TIMEOUT=12
-  MODERATION_DRIVER=mock
-  ALLOW_DEMO_SEEDING=false
-  MEDIA_HLS_BASE_URL=http://127.0.0.1:8888
-  ```
-  *(Điền `DB_URL` hoặc các biến `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` của nhánh **dev/test** `dev-test-e2e`; không dùng nhánh production.)*
+Mở `apps/web-php/.env` và điền thông tin lấy từ **Neon Console → Connection Details**:
 
-- **Cách B — SQLite local (chỉ dùng thử nghiệm cá nhân trên 1 máy):**
-  ```dotenv
-  APP_ENV=local
-  APP_DEBUG=true
-  APP_URL=http://127.0.0.1:8000
-  DB_CONNECTION=sqlite
-  MODERATION_DRIVER=mock
-  ALLOW_DEMO_SEEDING=false
-  MEDIA_HLS_BASE_URL=http://127.0.0.1:8888
-  ```
-  Tạo file SQLite rỗng nếu chưa có:
-  ```powershell
-  New-Item -ItemType File -Path database/database.sqlite -Force
-  ```
+```dotenv
+APP_ENV=local
+APP_DEBUG=true
+APP_URL=http://127.0.0.1:8000
 
-Chạy migration (và seed dữ liệu demo nếu là DB local/dev/test mới):
+DB_CONNECTION=pgsql
+DB_HOST=<your-neon-host>.aws.neon.tech
+DB_PORT=5432
+DB_DATABASE=<your-neon-database>
+DB_USERNAME=<your-neon-user>
+DB_PASSWORD=<your-neon-password>
+DB_SSLMODE=require
+DB_PERSISTENT=true
+# Tùy chọn: dùng DB_URL thay cho các biến DB_* rời (nếu điền DB_URL, Laravel ưu tiên DB_URL)
+DB_URL=
+
+AI_SERVICE_URL=http://127.0.0.1:8001
+AI_SERVICE_TIMEOUT=12
+MODERATION_DRIVER=mock
+ALLOW_DEMO_SEEDING=false
+MEDIA_HLS_BASE_URL=http://127.0.0.1:8888
+```
+
+- **Direct vs Pooled connection trên Neon:**
+  - **Pooled connection** (host có hậu tố `-pooler`): khuyên dùng cho traffic web/runtime nhiều kết nối đồng thời.
+  - **Direct connection** (host không có `-pooler`): khuyên dùng khi chạy `php artisan migrate` hoặc thao tác DDL/schema dài.
+- **Lưu ý bảo mật:** Luôn giữ `DB_SSLMODE=require`, kiểm tra `.neon` đang trỏ nhánh `dev-test-e2e`, và không đưa credential thật vào Git.
+
+Kiểm tra kết nối, trạng thái migration và chạy migration lên Neon:
 
 ```powershell
 php artisan config:clear
 php artisan migrate:status
 php artisan migrate
-php artisan db:seed
 ```
+
+*(Tùy chọn, chỉ chạy trên DB dev/test trống nếu cần tài khoản mẫu: `php artisan db:seed`.)*
+
+#### Đồng bộ dữ liệu cũ từ SQLite local sang Neon (nếu có)
+
+Mặc định các bài test PHPUnit dùng SQLite in-memory (`phpunit.xml`), còn file `apps/web-php/database/database.sqlite` (nếu tồn tại) thường rỗng `0 byte`. Nếu bạn có dữ liệu thật trong SQLite local muốn chuyển sang Neon:
+1. **Dry-run kiểm tra số bản ghi trước khi ghi:**
+   ```powershell
+   php artisan tinker --execute="echo json_encode(['users' => DB::connection('sqlite')->table('users')->count(), 'streams' => DB::connection('sqlite')->table('streams')->count(), 'comments' => DB::connection('sqlite')->table('comments')->count()]);"
+   ```
+2. **Sao lưu Neon trước khi nhập** (hoặc tạo snapshot/branch mới trên Neon Console).
+3. Chạy `php artisan migrate` trên Neon để đảm bảo schema khớp 100%, sau đó xuất/nhập theo thứ tự khóa ngoại (`users` → `streams` → `comments` → `moderation_logs` → `channel_blocks` → `channel_subscriptions`) và đồng bộ lại sequence `setval(pg_get_serial_sequence(...))` trên PostgreSQL.
 
 ### Bước 4: Cài đặt & build frontend assets
 
@@ -255,7 +265,10 @@ Các route chính:
 
 - **Thay đổi giao diện Blade/route chưa cập nhật:** Chạy `php artisan view:clear` và `php artisan route:clear` trong `apps/web-php/`, sau đó tải lại trình duyệt (`Ctrl+F5`).
 - **Lỗi quyền ghi `storage/` hoặc `bootstrap/cache/` (Linux/WSL/macOS):** Đảm bảo quyền ghi cho `apps/web-php/storage` và `apps/web-php/bootstrap/cache` (ví dụ `chmod -R 775 storage bootstrap/cache`), đồng thời chạy `php artisan storage:link` nếu ảnh avatar/banner bị lỗi 404.
-- **Lỗi kết nối PostgreSQL/Neon:** Xác minh `DB_CONNECTION=pgsql`, đúng nhánh `dev-test-e2e`, `DB_SSLMODE=require`, sau đó chạy `php artisan config:clear`.
+- **Lỗi kết nối PostgreSQL/Neon hoặc SSL:**
+  - Xác minh `DB_CONNECTION=pgsql`, `DB_SSLMODE=require`, đúng nhánh `dev-test-e2e` và credential còn hiệu lực, sau đó chạy `php artisan config:clear`.
+  - Nếu chạy `php artisan migrate` qua Neon `-pooler` bị treo hoặc lỗi prepared statement/advisory lock, tạm đổi `DB_HOST` / `DB_URL` sang **Direct connection** (bỏ `-pooler`) để migrate rồi chuyển lại pooler khi chạy web.
+  - Nếu bật `DB_PERSISTENT=true` qua Neon pooler và gặp lỗi kết nối cũ bị đóng, đổi `DB_PERSISTENT=false` rồi chạy `php artisan config:clear`.
 - **Test báo thiếu SQLite hoặc `mbstring`:** Bật `pdo_sqlite` và `mbstring` trong `php.ini` của PHP CLI (`php -m` để kiểm tra).
 - **AI timeout/offline:** Kiểm tra `http://127.0.0.1:8001/health`, `AI_SERVICE_URL` và `AI_SERVICE_TIMEOUT`; khi AI offline, Laravel tự fallback bình luận sang `pending_review` (`moderation_source=fallback_pending`).
 - **Luồng HLS không phát hoặc báo CORS:** Kiểm tra MediaMTX đang chạy (`.\scripts\start-demo.ps1 -CheckOnly`), `MEDIA_HLS_BASE_URL` khớp origin trình duyệt, và origin đó nằm trong `hlsAllowOrigins` của `infra/media/mediamtx.yml`.

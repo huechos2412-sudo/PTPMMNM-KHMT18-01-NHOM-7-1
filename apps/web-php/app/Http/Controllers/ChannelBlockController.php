@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Comment;
+use App\Models\ModerationLog;
 use App\Models\Stream;
 use App\Models\User;
 use App\Services\ChatPushService;
@@ -112,7 +114,8 @@ class ChannelBlockController extends Controller
         $expiresAt = $this->resolveExpiresAt($durationKey);
         $actorId = $request->user()->id;
 
-        DB::transaction(function () use ($streamer, $blockedUser, $actorId, $expiresAt): void {
+        $deletedComments = [];
+        DB::transaction(function () use ($streamer, $blockedUser, $actorId, $expiresAt, &$deletedComments): void {
             $now = now();
             DB::table('channel_blocks')->updateOrInsert(
                 [
@@ -130,8 +133,51 @@ class ChannelBlockController extends Controller
                 ->where('streamer_id', $streamer->id)
                 ->where('subscriber_id', $blockedUser->id)
                 ->delete();
+
+            $streamIds = Stream::query()
+                ->where('owner_id', $streamer->id)
+                ->pluck('id');
+
+            if ($streamIds->isNotEmpty()) {
+                $commentsToDelete = Comment::query()
+                    ->with('stream')
+                    ->whereIn('stream_id', $streamIds)
+                    ->where('user_id', $blockedUser->id)
+                    ->lockForUpdate()
+                    ->get();
+
+                $actorRole = User::query()->whereKey($actorId)->value('role') ?? 'streamer';
+                foreach ($commentsToDelete as $comment) {
+                    $oldStatus = $comment->status;
+                    $comment->update([
+                        'status' => 'hidden',
+                        'moderation_source' => 'manual',
+                    ]);
+
+                    ModerationLog::create([
+                        'comment_id' => $comment->id,
+                        'actor_id' => $actorId,
+                        'actor_role' => $actorRole,
+                        'action' => 'manual_delete',
+                        'old_status' => $oldStatus,
+                        'new_status' => 'hidden',
+                        'old_reason' => $comment->moderationLogs()->orderByDesc('id')->value('new_reason'),
+                        'new_reason' => 'Tự động xóa bình luận khi chặn người dùng khỏi kênh.',
+                    ]);
+
+                    $comment->delete();
+                    $deletedComments[] = [$comment->stream, $comment, $oldStatus];
+                }
+            }
         });
 
+        foreach ($deletedComments as [$commentStream, $deletedComment, $oldStatus]) {
+            if ($commentStream) {
+                $chatPush->publishCommentChanged($commentStream, $deletedComment, 'comment.deleted', $oldStatus, true);
+            }
+        }
+
+        $deletedCommentsCount = count($deletedComments);
         $label = self::DURATION_LABELS[$durationKey] ?? 'Vĩnh viễn';
         $liveStreams = Stream::query()
             ->where('owner_id', $streamer->id)
@@ -145,17 +191,22 @@ class ChannelBlockController extends Controller
             );
         }
 
+        $statusMessage = $deletedCommentsCount > 0
+            ? "Đã chặn {$blockedUser->name} khỏi kênh ({$label}) và xóa {$deletedCommentsCount} bình luận."
+            : "Đã chặn {$blockedUser->name} khỏi kênh ({$label}).";
+
         if ($request->expectsJson()) {
             return response()->json([
                 'ok' => true,
                 'blocked_user_id' => $blockedUser->id,
                 'blocked_user_name' => $blockedUser->name,
                 'duration' => $durationKey,
-                'message' => "Đã chặn {$blockedUser->name} khỏi kênh ({$label}).",
+                'deleted_comments_count' => $deletedCommentsCount,
+                'message' => $statusMessage,
             ]);
         }
 
-        return back()->with('status', "Đã chặn người dùng khỏi kênh ({$label}).");
+        return back()->with('status', $statusMessage);
     }
 
     public function destroy(User $streamer, User $blockedUser): RedirectResponse

@@ -1,6 +1,6 @@
 import './bootstrap';
 
-const RETRY_DELAYS_MS = [2000, 2000, 3000, 3000, 4000, 5000];
+const RETRY_DELAYS_MS = [2000, 2000, 2500, 2500, 3000];
 const PROBE_TIMEOUT_MS = 2500;
 const MAX_RECOVERY_ATTEMPTS = 1;
 const LIVE_EDGE_THRESHOLD_SEC = 6;
@@ -180,11 +180,14 @@ function attachHlsPlayer(player) {
         if (visible && message) status.textContent = message;
     };
 
+    const ytPlayerRoot = player.closest('[data-yt-player]');
+
     const markPlaybackHealthy = () => {
         retryAttempt = 0;
         networkRecoveryAttempts = 0;
         mediaRecoveryAttempts = 0;
         isRecovering = false;
+        ytPlayerRoot?.classList.remove('is-buffering');
         setStatus('', false);
     };
 

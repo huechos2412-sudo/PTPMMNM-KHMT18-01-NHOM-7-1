@@ -42,8 +42,7 @@ class StreamPolicy
 
     public function manageComments(User $user, Stream $stream): bool
     {
-        return $user->hasRole('admin')
-            || ($user->hasRole('streamer') && $stream->owner_id === $user->id);
+        return $user->hasRole('admin') || $stream->owner_id === $user->id;
     }
 
     public function end(User $user, Stream $stream): bool

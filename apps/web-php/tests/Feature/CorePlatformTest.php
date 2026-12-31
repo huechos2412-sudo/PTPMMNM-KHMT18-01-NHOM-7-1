@@ -4132,6 +4132,146 @@ class CorePlatformTest extends TestCase
         $this->assertFalse(\Illuminate\Support\Facades\Hash::check('OldSecurePass123!', $freshUser->password));
     }
 
+    public function test_stream_owner_can_delete_any_comment_and_blocking_user_purges_their_comments(): void
+    {
+        $owner = User::factory()->create(['role' => 'viewer']);
+        $target = User::factory()->create(['role' => 'viewer', 'name' => 'Spammer']);
+        $otherStreamOwner = User::factory()->create(['role' => 'streamer']);
+
+        $stream = $this->stream($owner);
+        $otherStream = $this->stream($otherStreamOwner);
+
+        $ownerComment = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $owner->id,
+            'body' => 'Bình luận của chủ kênh',
+            'status' => 'published',
+            'idempotency_key' => 'test-owner-comment-1',
+        ]);
+        $targetComment = Comment::create([
+            'stream_id' => $stream->id,
+            'user_id' => $target->id,
+            'body' => 'Bình luận bị xóa khi chặn',
+            'status' => 'published',
+            'idempotency_key' => 'test-target-comment-1',
+        ]);
+        $unrelatedComment = Comment::create([
+            'stream_id' => $otherStream->id,
+            'user_id' => $target->id,
+            'body' => 'Bình luận ở kênh khác giữ nguyên',
+            'status' => 'published',
+            'idempotency_key' => 'test-unrelated-comment-1',
+        ]);
+
+        // Stream owner (even with role=viewer) can delete their own comment.
+        $this->actingAs($owner)
+            ->deleteJson(route('streams.comments.destroy', ['stream' => $stream, 'comment' => $ownerComment]))
+            ->assertOk()
+            ->assertJsonPath('deleted', true);
+
+        $this->assertSoftDeleted('comments', ['id' => $ownerComment->id]);
+
+        // Blocking target user deletes their comments on owner's streams in same transaction,
+        // without touching comments on other channels.
+        $this->actingAs($owner)
+            ->postJson(route('channels.blocks.store', $owner), [
+                'blocked_user_id' => $target->id,
+                'duration' => 'permanent',
+            ])
+            ->assertOk()
+            ->assertJsonPath('deleted_comments_count', 1);
+
+        $this->assertSoftDeleted('comments', ['id' => $targetComment->id]);
+        $this->assertSame('hidden', Comment::withTrashed()->findOrFail($targetComment->id)->status);
+        $this->assertDatabaseHas('channel_blocks', [
+            'streamer_id' => $owner->id,
+            'blocked_user_id' => $target->id,
+        ]);
+        $this->assertNull($unrelatedComment->fresh()->deleted_at);
+    }
+
+    public function test_stream_settings_overview_and_subscriber_only_chat_enforcement(): void
+    {
+        $owner = User::factory()->create(['role' => 'viewer']);
+        $unsubscribedViewer = User::factory()->create(['role' => 'viewer']);
+        $subscribedViewer = User::factory()->create(['role' => 'viewer']);
+        $stream = $this->stream($owner, [
+            'title' => 'Live ban đầu',
+            'description' => 'Mô tả ban đầu',
+            'is_live' => true,
+            'status' => 'live',
+            'subscriber_only_chat' => false,
+        ]);
+
+        // Overview tab is read-only (no inline edit form); owner edits via Room Settings.
+        $this->actingAs($owner)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertDontSee('Chỉnh sửa tổng quan')
+            ->assertSee(route('streams.edit', $stream), false);
+
+        $this->actingAs($owner)
+            ->get(route('streams.edit', $stream))
+            ->assertOk()
+            ->assertSee('Chỉ người đăng ký kênh mới được bình luận')
+            ->assertSee('Lưu cài đặt phòng');
+
+        // Other viewer cannot update room settings (403).
+        $this->actingAs($unsubscribedViewer)
+            ->put(route('streams.update', $stream), [
+                'title' => 'Hack title',
+            ])
+            ->assertForbidden();
+
+        // Owner updates title, category, description, and enables subscriber-only chat while live.
+        $this->actingAs($owner)
+            ->put(route('streams.update', $stream), [
+                'title' => 'Live đã cập nhật',
+                'category' => 'Công nghệ',
+                'description' => 'Mô tả mới từ Cài đặt phòng.',
+                'subscriber_only_chat' => '1',
+                'go_live' => '1',
+            ])
+            ->assertRedirect(route('streams.show', $stream))
+            ->assertSessionHas('status', 'Đã cập nhật phòng livestream.');
+
+        $stream->refresh();
+        $this->assertSame('Live đã cập nhật', $stream->title);
+        $this->assertSame('Công nghệ', $stream->category);
+        $this->assertSame('Mô tả mới từ Cài đặt phòng.', $stream->description);
+        $this->assertTrue((bool) $stream->is_live);
+        $this->assertTrue((bool) $stream->subscriber_only_chat);
+
+        // Unsubscribed viewer sees disabled comment input and is rejected with 403 on POST.
+        $this->actingAs($unsubscribedViewer)
+            ->get(route('streams.show', $stream))
+            ->assertOk()
+            ->assertSee('Chế độ chỉ dành cho người đăng ký kênh')
+            ->assertSee('Đăng ký kênh để mở khóa khung bình luận.');
+
+        $this->actingAs($unsubscribedViewer)
+            ->withHeader('Idempotency-Key', 'sub-only-blocked-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Chưa đăng ký nhưng thử gửi'])
+            ->assertForbidden()
+            ->assertJsonPath('subscriber_only_chat', true);
+
+        // Subscribed viewer can comment.
+        $this->actingAs($subscribedViewer)
+            ->post(route('channels.subscribe', $owner))
+            ->assertRedirect();
+
+        $this->actingAs($subscribedViewer)
+            ->withHeader('Idempotency-Key', 'sub-only-allowed-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Đã đăng ký kênh nên gửi được'])
+            ->assertCreated();
+
+        // Channel owner can always comment even when subscriber_only_chat is enabled.
+        $this->actingAs($owner)
+            ->withHeader('Idempotency-Key', 'sub-only-owner-1')
+            ->postJson(route('streams.comments.store', $stream), ['body' => 'Chủ kênh bình luận'])
+            ->assertCreated();
+    }
+
     public function test_spoonerism_insults_are_deleted_immediately_and_banned_after_three_offenses(): void
     {
         config(['services.moderation.async' => true]);

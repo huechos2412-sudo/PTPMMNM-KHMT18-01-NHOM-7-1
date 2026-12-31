@@ -24,6 +24,7 @@ class Stream extends Model
         'moderation_profile',
         'audience_rating',
         'link_policy',
+        'subscriber_only_chat',
         'category',
         'media_type',
         'media_url',
@@ -34,6 +35,7 @@ class Stream extends Model
     {
         return [
             'is_live' => 'boolean',
+            'subscriber_only_chat' => 'boolean',
             'spam_threshold' => 'float',
         ];
     }
