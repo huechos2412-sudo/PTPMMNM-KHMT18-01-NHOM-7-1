@@ -1,47 +1,39 @@
 ---
 name: release-gate-audit
-description: Rà soát tiến độ release Ngày 1/2, bằng chứng repository và UAT thủ công.
+description: Rà soát tiến độ release, bằng chứng repository và checklist UAT thủ công.
 scope: P1-P4, release reviewer
 ---
 
-# Release gate audit
+# Release Gate Audit
 
 ## Khi nào dùng
 
-Dùng khi cần đánh giá `DONE / PARTIAL / BLOCKED / MISSING`, chuẩn bị PR/release
-hoặc đối chiếu báo cáo release.
+Dùng khi cần đánh giá trạng thái `DONE / PARTIAL / BLOCKED / MISSING`, chuẩn bị PR/merge lên `main` hoặc đối chiếu báo cáo release và UAT.
 
 ## Quy tắc bắt buộc
 
-- Đọc `docs/BAO_CAO_RELEASE_NGAY1_NGAY2.md` trước.
-- Đối chiếu code, test, commit và git status; không suy đoán test đã chạy.
-- Tách rõ phần đã xác nhận bằng lệnh với UAT cần người dùng bấm trình duyệt.
-- Chỉ đọc repository; không chạy lệnh ghi DB, migrate/seed hoặc thay `.env`.
-- Không tự kết luận fork/PR đã gộp nếu chưa có bằng chứng git/remote.
+- Đọc `docs/BAO_CAO_RELEASE_NGAY1_NGAY2.md` và `docs/UAT_DAY2_CHECKLIST.md` trước khi kết luận.
+- Chỉ dựa vào code, kết quả test chạy thực tế, commit và `git status`; tuyệt đối không suy đoán hoặc tự bịa kết quả test.
+- Tách bạch phần đã xác minh bằng lệnh tự động (`php artisan test`, `git diff --check`) với phần UAT cần người dùng kiểm tra thủ công trên trình duyệt (HLS, accessibility, dark/light theme, đa máy).
+- Trong quá trình audit chỉ đọc repository; không chạy lệnh ghi DB, migrate/seed hoặc sửa `.env`.
+- Không đưa secret hoặc connection string vào báo cáo.
 
 ## Bước thực hiện
 
-1. Kiểm tra branch/remote và trạng thái làm bẩn:
-   `git status --short`, `git branch -vv`, `git remote -v`, `git log`.
-2. Đối chiếu hạng mục Ngày 1/2 với file:
-   `docs/BAO_CAO_RELEASE_NGAY1_NGAY2.md`,
-   `docs/P1_DAY2_E2E.md`, `docs/UAT_DAY2_CHECKLIST.md`.
-3. Lấy bằng chứng file/test/commit tương ứng; ghi rõ kết quả hoặc phần chưa
-   xác minh.
-4. Phân mức blocker: P0 chặn release, P1 rủi ro cao, P2 minor.
-5. Cập nhật báo cáo mà không thay đổi nghiệp vụ, migration hay data.
+1. Kiểm tra trạng thái Git: `git status --short`, `git branch -vv`, `git remote -v`, `git log -n 10 --oneline`.
+2. Đối chiếu các hạng mục trong `docs/BAO_CAO_RELEASE_NGAY1_NGAY2.md`, `docs/P1_DAY2_E2E.md`, `docs/UAT_DAY2_CHECKLIST.md`.
+3. Chạy kiểm tra chỉ đọc / test phù hợp (`php artisan test`, `git diff --check`) và ghi nhận chính xác số lượng `passed`/`failed`.
+4. Phân loại blocker theo mức độ: `P0` (chặn release), `P1` (rủi ro cao), `P2` (minor).
+5. Cập nhật tài liệu audit nếu được yêu cầu, giữ nguyên code nghiệp vụ và DB.
 
 ## Tiêu chí nghiệm thu
 
-- Có bảng P1-P4, Ngày 1/2, hạng mục, trạng thái, bằng chứng, việc còn thiếu.
-- Trạng thái không “DONE” chỉ vì code tồn tại; cần test/bằng chứng phù hợp.
-- UAT browser, HLS, accessibility và multi-device được tách thành checklist thủ công.
-- Secrets/connection string không xuất hiện trong báo cáo.
+- Báo cáo nêu rõ hạng mục, trạng thái, bằng chứng file/commit/test và phần còn thiếu.
+- Không đánh dấu `DONE` khi chỉ có code mà chưa có bằng chứng kiểm thử tương ứng.
+- Phần kiểm thử trình duyệt (HLS, focus-ring, slideshow, multi-device) được tách thành checklist UAT thủ công.
 
 ## Anti-patterns
 
-- Nhầm mock/fake với live FastAPI/Neon.
-- Ghi “đã test browser” khi chưa có người xác nhận.
-- Gộp issue ngoài `main` nhưng chưa có commit/PR merge xác thực.
-- Chạy seed/migrate hoặc ghi DB trong quá trình audit.
-
+- Nhầm test mock với live FastAPI/Neon E2E.
+- Ghi “đã test trình duyệt” khi chưa có xác nhận từ người dùng.
+- Tự ý chạy migrate/seed hoặc sửa code ứng dụng trong lúc audit.

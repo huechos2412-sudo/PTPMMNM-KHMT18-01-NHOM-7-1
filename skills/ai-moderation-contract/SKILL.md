@@ -4,54 +4,40 @@ description: Giữ contract FastAPI và quy tắc áp ngưỡng/fallback của L
 scope: P1/P2/P3
 ---
 
-# AI moderation contract
+# AI Moderation Contract
 
 ## Khi nào dùng
 
-Dùng khi sửa FastAPI, Laravel moderation, idempotency, polling hoặc fixture/FN/FP.
+Dùng khi sửa hoặc kiểm tra FastAPI (`apps/ai-service/*`), Laravel moderation (`CommentController`, `CommentModerationService`, `CommentPreFilterService`, `ModerateComment`), idempotency hoặc fixture FN/FP.
 
 ## Quy tắc bắt buộc
 
-- FastAPI `POST /v1/moderate` trả `spam_score`, `targeted_abuse_score`,
-  `label`, `reason`; không tự quyết `status`.
-- Laravel áp ngưỡng theo từng phòng để chọn `published` hoặc `pending_review`.
-  Không tự động `hidden` theo AI chưa chốt.
-- Timeout/lỗi AI (bao gồm 504) fallback `pending_review`.
-- Trạng thái hỗ trợ: `published`, `pending_review`, `hidden`; không thêm bật
-  `rejected`. Giữ `api_clients` và không thêm `moderation_reason` riêng.
-- Request/response và headers tham chiếu `docs/CONTRACT.md`.
+- FastAPI `POST /v1/moderate` trả `spam_score`, `targeted_abuse_score`, `label` (`normal`, `spam`, `review`), `reason`; **không tự quyết `status`**.
+- Laravel áp ngưỡng theo từng phòng để chọn `published` hoặc `pending_review`, và chỉ auto-block khi `targeted_abuse_score >= 0.80`. Không tự động chuyển thành `hidden` chỉ từ AI chưa chốt.
+- Khi AI timeout, lỗi kết nối hoặc trả dữ liệu không hợp lệ, Laravel fallback về `pending_review` với `moderation_source=fallback_pending`.
+- Trạng thái bình luận hỗ trợ: `published`, `pending_review`, `hidden` (không thêm `rejected`).
+- Tham chiếu contract chuẩn tại `docs/CONTRACT.md`; không log raw API key trong `api_clients` hay moderation logs.
+- Không tự ý sửa `apps/ai-service/*`, `apps/web-php/public/js/comments.js`, `chat-optimistic.js`, `chat-engagement.js` trong các task UI/hồ sơ thông thường.
 
 ## Bước thực hiện
 
-1. Đọc `docs/CONTRACT.md`, `apps/ai-service/main.py`,
-   `apps/ai-service/tests/` và moderation controllers của Laravel.
-2. Đối chiếu model/contract trước khi sửa:
-   `spam_score`, `targeted_abuse_score`, `label`, `reason` không được đổi
-   thành legacy `status`.
-   Chỉ dùng `targeted_abuse_score` có độ tin cậy cao để auto-block; không
-   auto-block chỉ dựa vào keyword/rule hoặc `spam_score`.
-3. Kiểm tra ngưỡng room trong Laravel, không để AI quyết trạng thái.
-4. Kiểm tra timeout/fallback và ghi log moderation; không log raw API key.
-5. Test:
-   - FastAPI/Python tests;
-   - `php artisan test` trong `apps/web-php`;
-   - live integration chỉ khi thực sự chạy FastAPI thật;
-   - idempotency duplicate/race;
-   - FN/FP fixture được ghi rõ giới hạn.
+1. Đọc `docs/CONTRACT.md`, `apps/ai-service/main.py`, `apps/ai-service/tests/` và các service moderation của Laravel.
+2. Đối chiếu schema request/response: giữ nguyên `spam_score`, `targeted_abuse_score`, `label`, `reason`.
+3. Kiểm tra logic ngưỡng phòng, fallback `pending_review`, `Idempotency-Key` (retry trả bản ghi cũ; trùng key khác body trả HTTP `409`) và ghi `moderation_logs`.
+4. Chạy test tương ứng:
+   - Python tests trong `apps/ai-service/` (khi có thay đổi AI);
+   - `php artisan test` trong `apps/web-php/`.
 
 ## Tiêu chí nghiệm thu
 
-- Contract response không có legacy `status` trong luồng mới.
-- AI lỗi/timeout tạo/bảo lưu comment `pending_review`.
-- Cùng `idempotency_key` không tạo bản ghi trùng; race không trả 500.
-- Raw API key không xuất hiện response/log.
-- Fixture test không bị trình bày như benchmark production.
+- Response FastAPI giữ đúng contract, không trả legacy `status`.
+- AI timeout/offline luôn fallback an toàn sang `pending_review`.
+- Retry cùng `Idempotency-Key` không tạo bản ghi trùng và không trả HTTP 500 khi race.
+- Không lộ raw API key trong response hoặc log.
 
 ## Anti-patterns
 
-- FastAPI trả `status` và Laravel tin status thay vì áp threshold.
-- `Http::fake` hoặc fixture được gọi là live E2E.
-- Chỉ test success; bỏ race, timeout 504 và invalid response.
-- Tự động `hidden` vì điểm AI chưa được nhóm chốt.
-- In payload/header chứa raw API key.
-
+- Để FastAPI tự quyết định `status` hoặc tự chuyển bình luận thành `hidden`.
+- Gọi test mock (`Http::fake`) hoặc fixture là live E2E.
+- Bỏ qua test timeout/fallback và duplicate/race `Idempotency-Key`.
+- Chỉnh sửa `apps/ai-service/*` ngoài phạm vi task được yêu cầu.
